@@ -39,7 +39,7 @@ class Library(private val a: LauncherActivity) {
         private set
     private val frame = SwipeFrame(a)
     private val col = a.vbox()
-    private val search: EditText = a.input("🔍  Search apps, contacts, shortcuts, maths, units…")
+    private val search: EditText = a.input("🔍  Search apps, contacts, maths, timer, alarm…")
     private val list = RecyclerView(a)
     private val letters = LetterBar(a)
     private var rows: List<Row> = emptyList()
@@ -475,6 +475,11 @@ class Library(private val a: LauncherActivity) {
             val v = r.substringAfter("= ")
             out.add(Row(2, "📏  $r   (tap to copy)") { a.copy(v, "Copied $v") })
         }
+        val quick = QuickActions.find(q)
+        if (quick.isNotEmpty()) {
+            out.add(Row(0, "Actions"))
+            for (x in quick) out.add(Row(2, x.text) { if (x.run(a)) close() else rebuild() })
+        }
         val ql = q.lowercase()
         val pool = all.filter { it.profile != Profiles.PRIVATE || (Prefs.privateInSearch && privateVisible()) }
         val found = pool.mapNotNull { app -> score(app, ql).takeIf { it > 0 }?.let { app to it } }
@@ -537,6 +542,9 @@ class Library(private val a: LauncherActivity) {
         }
         out.add(Row(0, "More"))
         out.add(Row(2, "🌐  Search the web for “$q”") { web(q) })
+        out.add(Row(2, "📍  Find “$q” on the map") {
+            open(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(q))))
+        })
         out.add(Row(2, "🛍  Search Play Store for “$q”") {
             open(Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q))))
         })

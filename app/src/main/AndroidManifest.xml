@@ -6,6 +6,8 @@
     <!-- Android 15+: lets the default home app see the private space (granted by Android, not a prompt) -->
     <uses-permission android:name="android.permission.ACCESS_HIDDEN_PROFILES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- "timer 5 min" / "alarm 6:30" in search (normal permission, no prompt) -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <!-- built-in wallpapers (normal permission, no prompt) -->
     <uses-permission android:name="android.permission.SET_WALLPAPER" />

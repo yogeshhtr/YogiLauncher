@@ -256,7 +256,7 @@ class LauncherActivity : AppCompatActivity() {
                 Home.firstRun(this, apps)
                 h.postDelayed({ welcome() }, 800)
             } else {
-                Home.sync(apps.map { it.key }.toSet())
+                syncHome(apps.map { it.key }.toSet())
                 for (k in Prefs.hidden) Home.removeKey(k)
                 Home.compact()
                 Home.save()
@@ -276,6 +276,37 @@ class LauncherActivity : AppCompatActivity() {
         if (Home.cols != Prefs.cols || Home.rows != rows) Home.resize(Prefs.cols, rows)
     }
 
+    /**
+     * Removes home icons of apps that are gone. An app Android did not list just now (during an update,
+     * right after a restart, SD card busy) but that is still installed keeps its place.
+     */
+    private fun syncHome(keys: Set<String>) {
+        if (keys.isEmpty()) return
+        val onHome = HashSet<String>()
+        fun add(it: Item?) {
+            when (it) {
+                is AppItem -> onHome.add(it.key)
+                is FolderItem -> onHome.addAll(it.apps)
+                else -> Unit
+            }
+        }
+        Home.pages.forEach { p -> p.forEach { add(it) } }
+        Home.dock.forEach { add(it) }
+        val la = getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps
+        val keep = HashSet<String>()
+        for (k in onHome - keys) {
+            if (k.contains('#')) continue   // work / private apps follow their profile
+            val pkg = k.substringBefore('/')
+            val cls = k.substringAfter('/')
+            try {
+                if (la.getActivityList(pkg, android.os.Process.myUserHandle()).any { it.componentName.className == cls }) keep.add(k)
+            } catch (_: Exception) {
+                keep.add(k)
+            }
+        }
+        Home.sync(keys + keep)
+    }
+
     private fun profileSig(): String {
         val pu = Profiles.privateUser
         val wu = Profiles.workUser
@@ -292,7 +323,7 @@ class LauncherActivity : AppCompatActivity() {
                 if (Prefs.autoAdd && before.isNotEmpty()) {
                     for (k in keys - before) if (!Home.contains(k) && k !in Prefs.hidden && Apps.get(k)?.profile != Profiles.PRIVATE) Home.place(AppItem(k))
                 }
-                Home.sync(keys)
+                syncHome(keys)
                 Home.compact(editing)
                 Home.save()
                 profileState = profileSig()
@@ -316,6 +347,7 @@ class LauncherActivity : AppCompatActivity() {
         builtinViews.clear()
         liveViews.clear()
         suggestViews.clear()
+        musicViews.clear()
         val margin = sideMargin()
         for ((p, page) in Home.pages.withIndex()) {
             val g = GridPage(this, Home.cols, Home.rows)
@@ -1219,6 +1251,7 @@ class LauncherActivity : AppCompatActivity() {
             for (b in builtinViews) b.refresh()
             for (v in liveViews) v.invalidate()
             for (s in suggestViews) s.refresh()
+            for (m in musicViews) m.listen()
         }
         h.removeCallbacks(minuteTick)
         h.post(minuteTick)
@@ -1243,6 +1276,7 @@ class LauncherActivity : AppCompatActivity() {
     // ===================================================================== widgets on home pages
 
     private val suggestViews = ArrayList<SuggestRow>()
+    private val musicViews = ArrayList<MusicWidget>()
 
     /** The view of one widget (also used for each card of a smart stack). */
     private fun widgetInner(w: WidgetItem, sw: Int, sh: Int): View = when (w.kind) {
@@ -1251,6 +1285,7 @@ class LauncherActivity : AppCompatActivity() {
             it.refresh()
             suggestViews.add(it)
         }
+        "music" -> MusicWidget(this, sh >= 2 && sw >= 3).also { musicViews.add(it) }
         else -> {
             val b = BuiltinWidget(this, w.kind, w.style)
             b.zones = cities(w)
@@ -1273,7 +1308,8 @@ class LauncherActivity : AppCompatActivity() {
         } else widgetInner(w, w.sw, w.sh)
         val glass = when (w.kind) {
             "app" -> when (w.style) { 1 -> false; 2 -> true; else -> Prefs.widgetGlass }
-            "stack" -> Prefs.widgetGlass || w.kids.any { it.kind == "app" }
+            "stack" -> Prefs.widgetGlass || w.kids.any { it.kind == "app" || it.kind == "music" }
+            "music" -> true
             else -> false
         }
         val f = WidgetHost.frame(this, inner, 26f, glass = glass)
@@ -1303,6 +1339,7 @@ class LauncherActivity : AppCompatActivity() {
     /** Built-in cards that can go into a smart stack: (name, kind, style). */
     private val STACKABLE = listOf(
         Triple("Smart suggestions", "suggest", 0),
+        Triple("Now playing (music)", "music", 0),
         Triple("Nothing two-line clock", "clock", 4),
         Triple("OxygenOS two-tone clock", "clock", 5),
         Triple("OxygenOS stacked clock", "clock", 9),
@@ -1321,6 +1358,7 @@ class LauncherActivity : AppCompatActivity() {
         "app" -> (try { WidgetHost.manager(this).getAppWidgetInfo(o.wid)?.loadLabel(packageManager) } catch (_: Exception) { null }) ?: "Android widget"
         "stack" -> "Smart stack"
         "suggest" -> "Suggestions"
+        "music" -> "Now playing"
         else -> o.kind.replaceFirstChar { it.uppercase() }
     }
 
@@ -1425,6 +1463,7 @@ class LauncherActivity : AppCompatActivity() {
         }
         val sizes = when (top.kind) {
             "suggest" -> listOf(Home.cols to 1, Home.cols to 2)
+            "music" -> listOf(Home.cols to 2, Home.cols to 1, 2 to 2)
             "date", "battery" -> listOf(2 to 2, 1 to 1, 2 to 1)
             "month" -> listOf(Home.cols to 3, 2 to 2, Home.cols to 4, (Home.cols - 1).coerceAtLeast(2) to 3)
             "clock" -> listOf(Home.cols to 2, Home.cols to 3, 2 to 2, Home.cols to 1)
@@ -1533,6 +1572,7 @@ class LauncherActivity : AppCompatActivity() {
             "clock", "stack" -> Home.cols to 2
             "month" -> Home.cols to 3
             "suggest" -> Home.cols to 1
+            "music" -> Home.cols to 2
             else -> 2 to 2
         }
         val item = WidgetItem(kind, -1, w, hgt, style)
