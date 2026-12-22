@@ -818,7 +818,9 @@ class LauncherActivity : AppCompatActivity() {
                 library?.reload()
                 toast("Moved to Hidden space · two-finger swipe up to open it")
             }
-            if (!Apps.isSystem(app)) menuRow(box, "🗑", "Uninstall", 0xFFFF6961.toInt()) { Apps.uninstall(this, app) }
+            // phone makers mark many removable apps as "system", so offer it for every app; Android says if it can't
+            if (app.pkg != packageName) menuRow(box, "🗑", if (Apps.isSystem(app)) "Uninstall / disable" else "Uninstall",
+                0xFFFF6961.toInt()) { Apps.uninstall(this, app) }
         } else if (item is FolderItem) {
             menuRow(box, "✎", "Rename folder") { renameFolder(item) }
             if (iv?.slot?.area == Slot.PAGE) {

@@ -1,5 +1,7 @@
 package com.yogi.launcher
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -327,16 +329,41 @@ object Apps {
         }
     }
 
+    /**
+     * Asks Android to remove the app (Android shows its own "Uninstall?" box).
+     * Tries the usual request, then the package installer, then App info (where Uninstall / Disable live).
+     */
+    @Suppress("DEPRECATION")
     fun uninstall(ctx: Context, app: AppInfo) {
-        try {
-            ctx.startActivity(Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + app.pkg))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {
-            appInfo(ctx, app)
+        if (app.pkg == ctx.packageName) { appInfo(ctx, app); return }
+        val uri = android.net.Uri.fromParts("package", app.pkg, null)
+        for (action in listOf(Intent.ACTION_DELETE, Intent.ACTION_UNINSTALL_PACKAGE)) {
+            val i = Intent(action, uri)
+                .putExtra(Intent.EXTRA_USER, app.user)
+                .putExtra(Intent.EXTRA_RETURN_RESULT, false)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                ctx.startActivity(i)
+                return
+            } catch (_: Exception) {
+            }
         }
+        try {
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val pi = PendingIntent.getBroadcast(ctx, app.pkg.hashCode(), Intent(ctx, UninstallReceiver::class.java), flags)
+            ctx.packageManager.packageInstaller.uninstall(app.pkg, pi.intentSender)
+            return
+        } catch (_: Exception) {
+        }
+        appInfo(ctx, app)
     }
 
-    fun isSystem(app: AppInfo): Boolean = (app.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+    /** a system app that cannot be removed (an updated one can: its updates are removed) */
+    fun isSystem(app: AppInfo): Boolean {
+        val f = app.info.applicationInfo.flags
+        return (f and ApplicationInfo.FLAG_SYSTEM) != 0 && (f and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+    }
+
 
     private val catCache = HashMap<String, String>()
 
@@ -366,7 +393,7 @@ object Apps {
                     ApplicationInfo.CATEGORY_NEWS -> "Reading"
                     ApplicationInfo.CATEGORY_MAPS -> "Travel"
                     ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Productivity"
-                    else -> if (isSystem(app)) "Tools" else "Other"
+                    else -> if ((app.info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0) "Tools" else "Other"
                 }
             }
         }
@@ -862,5 +889,19 @@ object SettingsSearch {
         val l = q.lowercase().replace("-", "").replace(" ", "")
         if (l.length < 2) return emptyList()
         return ITEMS.filter { it.second.lowercase().replace("-", "").replace(" ", "").contains(l) }.take(4)
+    }
+}
+
+/** The package installer's answer: when it needs the person to confirm, show its "Uninstall?" box. */
+class UninstallReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val status = intent.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999)
+        if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @Suppress("DEPRECATION")
+            val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+            try { ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+        } else if (status != android.content.pm.PackageInstaller.STATUS_SUCCESS) {
+            android.widget.Toast.makeText(ctx, "Android did not allow removing this app. Try App info → Disable.", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 }

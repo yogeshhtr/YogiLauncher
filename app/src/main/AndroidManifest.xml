@@ -119,5 +119,8 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".UninstallReceiver"
+            android:exported="false" />
     </application>
 </manifest>
