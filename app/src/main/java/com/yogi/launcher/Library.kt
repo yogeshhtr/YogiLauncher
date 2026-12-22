@@ -586,6 +586,7 @@ class Library(private val a: LauncherActivity) {
         if (words.any { it.startsWith(q) }) return 3
         if (q.length >= 2 && words.joinToString("") { it.take(1) }.startsWith(q)) return 2
         if (l.contains(q) || app.pkg.lowercase().contains(q)) return 1
+        if (Fuzzy.close(l, q)) return 1
         return 0
     }
 

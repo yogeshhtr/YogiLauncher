@@ -348,6 +348,7 @@ class LauncherActivity : AppCompatActivity() {
         liveViews.clear()
         suggestViews.clear()
         musicViews.clear()
+        screenViews.clear()
         val margin = sideMargin()
         for ((p, page) in Home.pages.withIndex()) {
             val g = GridPage(this, Home.cols, Home.rows)
@@ -1252,6 +1253,7 @@ class LauncherActivity : AppCompatActivity() {
             for (v in liveViews) v.invalidate()
             for (s in suggestViews) s.refresh()
             for (m in musicViews) m.listen()
+            for (s in screenViews) s.refresh()
         }
         h.removeCallbacks(minuteTick)
         h.post(minuteTick)
@@ -1277,6 +1279,7 @@ class LauncherActivity : AppCompatActivity() {
 
     private val suggestViews = ArrayList<SuggestRow>()
     private val musicViews = ArrayList<MusicWidget>()
+    private val screenViews = ArrayList<ScreenTimeWidget>()
 
     /** The view of one widget (also used for each card of a smart stack). */
     private fun widgetInner(w: WidgetItem, sw: Int, sh: Int): View = when (w.kind) {
@@ -1286,6 +1289,8 @@ class LauncherActivity : AppCompatActivity() {
             suggestViews.add(it)
         }
         "music" -> MusicWidget(this, sh >= 2 && sw >= 3).also { musicViews.add(it) }
+        "note" -> NoteWidget(this, w.id)
+        "screen" -> ScreenTimeWidget(this, sh).also { screenViews.add(it) }
         else -> {
             val b = BuiltinWidget(this, w.kind, w.style)
             b.zones = cities(w)
@@ -1308,8 +1313,8 @@ class LauncherActivity : AppCompatActivity() {
         } else widgetInner(w, w.sw, w.sh)
         val glass = when (w.kind) {
             "app" -> when (w.style) { 1 -> false; 2 -> true; else -> Prefs.widgetGlass }
-            "stack" -> Prefs.widgetGlass || w.kids.any { it.kind == "app" || it.kind == "music" }
-            "music" -> true
+            "stack" -> Prefs.widgetGlass || w.kids.any { it.kind in setOf("app", "music", "note", "screen") }
+            "music", "note", "screen" -> true
             else -> false
         }
         val f = WidgetHost.frame(this, inner, 26f, glass = glass)
@@ -1340,6 +1345,8 @@ class LauncherActivity : AppCompatActivity() {
     private val STACKABLE = listOf(
         Triple("Smart suggestions", "suggest", 0),
         Triple("Now playing (music)", "music", 0),
+        Triple("Screen time today", "screen", 0),
+        Triple("Note", "note", 0),
         Triple("Nothing two-line clock", "clock", 4),
         Triple("OxygenOS two-tone clock", "clock", 5),
         Triple("OxygenOS stacked clock", "clock", 9),
@@ -1359,6 +1366,7 @@ class LauncherActivity : AppCompatActivity() {
         "stack" -> "Smart stack"
         "suggest" -> "Suggestions"
         "music" -> "Now playing"
+        "screen" -> "Screen time"
         else -> o.kind.replaceFirstChar { it.uppercase() }
     }
 
@@ -1464,6 +1472,8 @@ class LauncherActivity : AppCompatActivity() {
         val sizes = when (top.kind) {
             "suggest" -> listOf(Home.cols to 1, Home.cols to 2)
             "music" -> listOf(Home.cols to 2, Home.cols to 1, 2 to 2)
+            "note" -> listOf(2 to 2, Home.cols to 2, Home.cols to 1, Home.cols to 3)
+            "screen" -> listOf(Home.cols to 2, 2 to 2, Home.cols to 1)
             "date", "battery" -> listOf(2 to 2, 1 to 1, 2 to 1)
             "month" -> listOf(Home.cols to 3, 2 to 2, Home.cols to 4, (Home.cols - 1).coerceAtLeast(2) to 3)
             "clock" -> listOf(Home.cols to 2, Home.cols to 3, 2 to 2, Home.cols to 1)
@@ -1572,7 +1582,7 @@ class LauncherActivity : AppCompatActivity() {
             "clock", "stack" -> Home.cols to 2
             "month" -> Home.cols to 3
             "suggest" -> Home.cols to 1
-            "music" -> Home.cols to 2
+            "music", "screen" -> Home.cols to 2
             else -> 2 to 2
         }
         val item = WidgetItem(kind, -1, w, hgt, style)

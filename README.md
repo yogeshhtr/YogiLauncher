@@ -5,6 +5,11 @@
 A clean, fast home screen for Android. It is iPhone-simple, has HyperOS-style folders, and adds advanced extras.
 It's small (only AndroidX libraries, no tracking, no ads) and works fully offline.
 
+## New in v17
+* **Search forgives typos**: `whtsap` finds WhatsApp, `yotube` finds YouTube.
+* **Note widget**: a sticky note on the home screen; tap to write.
+* **Screen time widget**: today's phone use and your top 3 apps (allow *usage access* once). Tap it for Digital Wellbeing.
+
 ## New in v16
 * **Quick actions in search**: type a phone number to call, message or save it; `timer 5 min`, `10 min` or `alarm 6:30` to set the clock; `torch` for the flashlight; a website or email address to open it; and *Find on the map* for any search.
 * **Now playing widget**: what any music, video or podcast app is playing, with album art and ⏮ ⏯ ⏭ (Add widget → Yogi widgets). It can go in a smart stack too.
