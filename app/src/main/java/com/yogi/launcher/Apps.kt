@@ -223,6 +223,12 @@ object Apps {
         val me = ctx.packageName
         val out = ArrayList<AppInfo>()
         Profiles.refresh(ctx)
+        // one question to Android for every app's update time, instead of one per app (much faster first start)
+        val updated = HashMap<String, Long>()
+        try {
+            for (p in ctx.packageManager.getInstalledPackages(0)) updated[p.packageName] = p.lastUpdateTime
+        } catch (_: Exception) {
+        }
         for (u in Profiles.users(ctx)) {
             val type = Profiles.type(ctx, u)
             // a locked private space shows nothing (like the Pixel launcher)
@@ -236,9 +242,9 @@ object Apps {
                 val ai = a.applicationInfo
                 val cat = if (Build.VERSION.SDK_INT >= 26) ai.category else -1
                 val label = ((a.label?.toString() ?: cn.packageName).trim()) + if (type == Profiles.WORK) " 💼" else ""
-                out.add(AppInfo(key, cn.packageName, cn.className, label,
-                    try { ctx.packageManager.getPackageInfo(cn.packageName, 0).lastUpdateTime } catch (_: Exception) { 0L },
-                    cat, u, a, type))
+                val time = updated[cn.packageName] ?: (try { ctx.packageManager.getPackageInfo(cn.packageName, 0).lastUpdateTime } catch (_: Exception) { 0L })
+                    .also { updated[cn.packageName] = it }
+                out.add(AppInfo(key, cn.packageName, cn.className, label, time, cat, u, a, type))
             }
         }
         out.sortBy { it.label.lowercase() }
@@ -272,18 +278,25 @@ object Apps {
                 return
             }
         }
-        val o = Store.obj("launches")
-        o.put(app.key, o.optInt(app.key) + 1)
-        Store.setObj("launches", o)
-        // smart suggestions: what you open at this time of day, and lately
-        val hb = Store.obj("launch_h")
+        // counting happens off the main thread, so the app opens without a hitch
         val hk = app.key + "#" + bucket()
-        hb.put(hk, hb.optInt(hk) + 1)
-        Store.setObj("launch_h", hb)
-        val t = Store.obj("launch_t")
-        t.put(app.key, System.currentTimeMillis())
-        Store.setObj("launch_t", t)
+        val now = System.currentTimeMillis()
+        io.execute {
+            val o = Store.obj("launches")
+            o.put(app.key, o.optInt(app.key) + 1)
+            Store.setObj("launches", o)
+            // smart suggestions: what you open at this time of day, and lately
+            val hb = Store.obj("launch_h")
+            hb.put(hk, hb.optInt(hk) + 1)
+            Store.setObj("launch_h", hb)
+            val t = Store.obj("launch_t")
+            t.put(app.key, now)
+            Store.setObj("launch_t", t)
+        }
     }
+
+    /** one background thread for small writes */
+    val io: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /** 3-hour part of the day (0..7) */
     private fun bucket(): Int = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) / 3
@@ -366,10 +379,26 @@ object Apps {
 
 
     private val catCache = HashMap<String, String>()
+    private var catOverride: JSONObject? = null
+
+    /** The group you picked for an app (hold it in the App Library → Move to group), or "" for automatic. */
+    fun chosenCategory(key: String): String = synchronized(catCache) {
+        (catOverride ?: Store.obj("cat_override").also { catOverride = it }).optString(key)
+    }
+
+    fun setCategory(key: String, cat: String) = synchronized(catCache) {
+        val o = Store.obj("cat_override")
+        if (cat.isEmpty()) o.remove(key) else o.put(key, cat)
+        Store.setObj("cat_override", o)
+        catOverride = o
+        catCache.remove(key)
+    }
 
     /** Nothing-OS-style drawer category for an app. */
     fun drawerCategory(app: AppInfo): String = synchronized(catCache) {
         catCache.getOrPut(app.key) {
+            val own = (catOverride ?: Store.obj("cat_override").also { catOverride = it }).optString(app.key)
+            if (own.isNotEmpty()) return@getOrPut own
             val p = app.pkg.lowercase()
             val l = app.label.lowercase()
             fun has(vararg w: String) = w.any { p.contains(it) || l.contains(it) }
@@ -503,8 +532,9 @@ object Shapes {
  * Results are cached in memory and on disk, so the home screen opens instantly.
  */
 object Icons {
+    // big enough for every app's icon, so the App Library never has to decode icons again while you scroll
     private val mem: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(
-        (Runtime.getRuntime().maxMemory() / 1024 / 10).toInt().coerceAtMost(48 * 1024)
+        (Runtime.getRuntime().maxMemory() / 1024 / 7).toInt().coerceAtMost(64 * 1024)
     ) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
@@ -521,6 +551,34 @@ object Icons {
     fun cached(app: AppInfo): Bitmap? = mem.get(cacheKey(app))
 
     fun clearMemory() { mem.evictAll() }
+
+    private val loader = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val waiting = HashMap<String, ArrayList<(Bitmap) -> Unit>>()
+
+    /**
+     * The icon if it is ready; otherwise null now, and [done] runs on the main thread once it is made.
+     * Keeps disk reads and drawing off the main thread while the App Library scrolls.
+     */
+    fun getAsync(ctx: Context, app: AppInfo, done: (Bitmap) -> Unit): Bitmap? {
+        mem.get(cacheKey(app))?.let { return it }
+        val k = cacheKey(app)
+        synchronized(waiting) {
+            val list = waiting[k]
+            if (list != null) {
+                list.add(done)
+                return null
+            }
+            waiting[k] = arrayListOf(done)
+        }
+        val c = ctx.applicationContext
+        loader.execute {
+            val b = try { get(c, app) } catch (_: Throwable) { null }
+            val cbs = synchronized(waiting) { waiting.remove(k) } ?: return@execute
+            if (b != null) main.post { for (cb in cbs) cb(b) }
+        }
+        return null
+    }
 
     /** Gets the finished icon (memory → disk → render). Safe on any thread. */
     fun get(ctx: Context, app: AppInfo): Bitmap {

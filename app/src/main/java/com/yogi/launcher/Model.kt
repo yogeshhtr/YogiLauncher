@@ -19,6 +19,7 @@ sealed class Item {
             if (o == null) return null
             return when (o.optString("t")) {
                 "a" -> AppItem(o.optString("k"))
+                "s" -> ShortcutItem(o.optString("p"), o.optString("i"), o.optString("n", "Shortcut"), o.optLong("u", 0L))
                 "f" -> FolderItem(o.optString("n", "Folder"), o.optJSONArray("a")?.strings()?.toMutableList() ?: ArrayList(),
                     o.optLong("id", System.nanoTime()), o.optBoolean("big", false))
                 "w" -> WidgetItem(o.optString("k", "clock"), o.optInt("wid", -1), o.optInt("w", 4), o.optInt("h", 2),
@@ -34,6 +35,11 @@ sealed class Item {
 
 class AppItem(val key: String) : Item() {
     override fun json(): JSONObject = JSONObject().put("t", "a").put("k", key)
+}
+
+/** A shortcut another app pinned to the home screen (a Chrome page, a WhatsApp chat…). [user] = user serial. */
+class ShortcutItem(val pkg: String, val sid: String, var name: String, val user: Long) : Item() {
+    override fun json(): JSONObject = JSONObject().put("t", "s").put("p", pkg).put("i", sid).put("n", name).put("u", user)
 }
 
 /** A folder. [big] = 2 × 2 on the home screen (HyperOS style: its apps can be tapped directly). */

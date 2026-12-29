@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <!-- contacts in search (asked only when you allow it from search) -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- "At a glance" and calendar widgets (asked only when you tap one) -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <!-- Android 11+: see every app with an icon, and the default phone / browser / camera -->
     <queries>
@@ -52,6 +54,8 @@
         <intent>
             <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
+        <!-- the phone's calendar, for the calendar widgets -->
+        <provider android:authorities="com.android.calendar" />
     </queries>
 
     <application
@@ -123,6 +127,18 @@
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
             </intent-filter>
         </receiver>
+
+        <!-- "Add to home screen" from Chrome, WhatsApp chats, contacts… -->
+        <activity
+            android:name=".PinActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".UninstallReceiver"

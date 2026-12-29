@@ -194,6 +194,10 @@ class SettingsActivity : AppCompatActivity() {
             Store.setBool("lock_layout", it == 1)
             changed()
         })
+        hs.addView(choice("Search bar under the dock (Pixel)", listOf("Off", "On"), if (Store.bool("dock_search", false)) 1 else 0) {
+            Store.setBool("dock_search", it == 1)
+            changed()
+        })
         hs.addView(choice("New apps", listOf("Add to Home", "Library only"), if (Prefs.autoAdd) 0 else 1) {
             Store.setBool("auto_add", it == 0)
             changed()
@@ -598,6 +602,10 @@ class SettingsActivity : AppCompatActivity() {
                 .show()
         })
         more.addView(link("🧹", "Rebuild icon cache") { rebuildIcons() })
+        more.addView(link("👋", "Show the welcome tips again") {
+            Store.setBool("welcome_again", true)
+            toast("Go back to the home screen")
+        })
         more.addView(link("⭐", "Source code & new versions") {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/yogeshhtr/YogiLauncher/releases/latest")))

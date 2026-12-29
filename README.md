@@ -5,6 +5,28 @@
 A clean, fast home screen for Android. It is iPhone-simple, has HyperOS-style folders, and adds advanced extras.
 It's small (only AndroidX libraries, no tracking, no ads) and works fully offline.
 
+## New in v19
+* **At a glance widget** (Pixel): today's date in big letters, your next calendar event, the next alarm, and the battery while it charges or runs low. Add widget → Yogi widgets. It can go in a smart stack too.
+* **Calendar widget**: what's on today and tomorrow, in large text. Tap an event to open it. The calendar is read only, and Android asks for access the first time you tap.
+* **Swipe up on an icon** (Nova style): hold an app → *Swipe up: …* and choose one of its shortcuts (like *New chat*) or another app. Icons without a swipe action still open the App Library.
+* **"Add to home screen" from other apps**: Chrome pages, WhatsApp chats, contacts and other pinned shortcuts now land on the home screen. Hold one to remove it.
+* **Move an app to another group**: in the App Library, hold an app → *Group: … · move*, or pick *Automatic* to undo.
+* **Search bar under the dock** (Pixel), off by default: Settings → Home screen.
+* **Badges in the App Library boxes**: the big icons show their notification count, and the small group shows a dot.
+* **Better welcome**: big how-to lines, and one tap each for a bigger icon and text size, the search bar, badges and double-tap lock. Settings → About → *Show the welcome tips again*.
+* **Smoother and faster**:
+  * The App Library loads icons in the background, so scrolling never waits for an icon.
+  * The App Library, folders and category boxes open and close in one drawn layer.
+  * Search no longer re-reads your app history for every comparison.
+  * Opening an app no longer writes its history on the main thread.
+  * The first start reads app update times in one go.
+  * There is room in memory for every app's icon.
+* **Fixed**:
+  * Widgets on the widgets page were deleted for good when Android briefly couldn't find them (during an app update). They now wait, shown as *not available*.
+  * Re-created widgets were not told their size again, so some showed an empty or wrong layout.
+  * Swiping on a widget with a list (calendar, mail, notes) opened the App Library instead of scrolling the widget.
+  * Old widget views stayed in memory after the launcher restarted.
+
 ## New in v17
 * **Search forgives typos**: `whtsap` finds WhatsApp, `yotube` finds YouTube.
 * **Note widget**: a sticky note on the home screen; tap to write.

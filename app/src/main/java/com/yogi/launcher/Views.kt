@@ -60,6 +60,12 @@ class IconView(ctx: Context) : View(ctx) {
     var onLong: ((IconView) -> Unit)? = null
     var onDrag: ((IconView) -> Unit)? = null
     var onRemove: ((IconView) -> Unit)? = null
+    /** swipe up on the icon (Nova style); returns true when the icon has its own swipe action */
+    var onSwipeUp: ((IconView) -> Boolean)? = null
+    private var swiped = false
+    private var labelFor = ""
+    private var labelW = -1
+    private var labelShown = ""
 
     var editing = false
         set(v) {
@@ -232,8 +238,13 @@ class IconView(ctx: Context) : View(ctx) {
         c.restore()
 
         if (showLabel && label.isNotEmpty()) {
-            val t = TextUtils.ellipsize(label, text, width - 4f * d, TextUtils.TruncateAt.END).toString()
-            c.drawText(t, width / 2f, y + s + text.textSize + 4f * d, text)
+            // the shortened label is worked out once, not on every frame
+            if (labelFor != label || labelW != width) {
+                labelFor = label
+                labelW = width
+                labelShown = TextUtils.ellipsize(label, text, width - 4f * d, TextUtils.TruncateAt.END).toString()
+            }
+            c.drawText(labelShown, width / 2f, y + s + text.textSize + 4f * d, text)
         }
         val mode = Prefs.badges
         if (badge != 0 && mode != 2 && !editing) {
@@ -265,7 +276,10 @@ class IconView(ctx: Context) : View(ctx) {
                 downY = e.y
                 longFired = false
                 dragStarted = false
+                swiped = false
                 pressedDown = true
+                // on a home page the pager decides about vertical swipes: tell it which icon is under the finger
+                if (onSwipeUp != null) pagerParent()?.swipeIcon = this
                 val r = 14f * d
                 minusDown = editing && e.x < iconLeft() + r * 1.6f && e.y < iconTop() + r * 1.6f
                 postDelayed(longRun, if (editing) 160L else 380L)
@@ -273,6 +287,15 @@ class IconView(ctx: Context) : View(ctx) {
             }
             MotionEvent.ACTION_MOVE -> {
                 val dist = hypot(e.x - downX, e.y - downY)
+                // dock icons (no pager around them): swipe up runs the icon's own action
+                if (!longFired && !swiped && onSwipeUp != null && downY - e.y > slop * 3 &&
+                    abs(e.y - downY) > abs(e.x - downX) * 1.3f && pagerParent() == null) {
+                    swiped = true
+                    removeCallbacks(longRun)
+                    pressedDown = false
+                    invalidate()
+                    onSwipeUp?.invoke(this)
+                }
                 if (!longFired) {
                     if (dist > slop) {
                         removeCallbacks(longRun)
@@ -290,7 +313,7 @@ class IconView(ctx: Context) : View(ctx) {
                 removeCallbacks(longRun)
                 upX = e.x
                 upY = e.y
-                if (!longFired && pressedDown) {
+                if (!longFired && pressedDown && !swiped) {
                     if (minusDown && editing) onRemove?.invoke(this) else onTap?.invoke(this)
                 }
                 pressedDown = false
@@ -303,6 +326,15 @@ class IconView(ctx: Context) : View(ctx) {
             }
         }
         return true
+    }
+
+    private fun pagerParent(): Pager? {
+        var p = parent
+        while (p != null) {
+            if (p is Pager) return p
+            p = p.parent
+        }
+        return null
     }
 
     override fun onDetachedFromWindow() {
@@ -424,9 +456,14 @@ class Pager(ctx: Context) : FrameLayout(ctx) {
     private var twoFired = false
     /** set by a widget stack under the finger: its vertical swipes are its own */
     var blockVertical = false
+    /** the icon under the finger, if it may have a swipe-up action */
+    var swipeIcon: IconView? = null
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) blockVertical = false
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            blockVertical = false
+            swipeIcon = null
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) {
                 twoY = (e.getY(0) + e.getY(1)) / 2
@@ -526,11 +563,33 @@ class Pager(ctx: Context) : FrameLayout(ctx) {
             return true
         }
         if (!tracking && !vertical && !blockVertical && e.pointerCount == 1 && twoY < 0 && abs(dy) > slop * 2 && abs(dy) > abs(dx) * 1.3f && isHome()) {
+            // a widget with a list (calendar, mail, notes…) scrolls itself instead of opening the App Library
+            val page = getChildAt(current) as? ViewGroup
+            if (page != null && scrollsAt(page, startX - page.left - page.translationX, startY - page.top, if (dy < 0) 1 else -1)) {
+                blockVertical = true
+                return false
+            }
             vertical = true
+            val icon = swipeIcon
+            if (dy < 0 && icon != null && icon.onSwipeUp?.invoke(icon) == true) return true
             if (dy < 0) onSwipeUp?.invoke() else onSwipeDown?.invoke()
             return true
         }
         return tracking || vertical
+    }
+
+    /** Is there a view at (x, y) inside [g] that can still scroll in direction [dir]? */
+    private fun scrollsAt(g: ViewGroup, x: Float, y: Float, dir: Int): Boolean {
+        for (i in g.childCount - 1 downTo 0) {
+            val c = g.getChildAt(i)
+            if (c.visibility != View.VISIBLE) continue
+            val lx = x + g.scrollX - c.left - c.translationX
+            val ly = y + g.scrollY - c.top - c.translationY
+            if (lx < 0 || ly < 0 || lx > c.width || ly > c.height) continue
+            if (c.canScrollVertically(dir)) return true
+            if (c is ViewGroup && scrollsAt(c, lx, ly, dir)) return true
+        }
+        return false
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {

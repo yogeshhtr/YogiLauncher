@@ -139,7 +139,7 @@ class Library(private val a: LauncherActivity) {
             a.root.addView(frame, FrameLayout.LayoutParams(MATCH, MATCH))
             frame.translationY = a.resources.displayMetrics.heightPixels * 0.15f
             frame.alpha = 0f
-            frame.animate().translationY(0f).alpha(1f).setDuration(260)
+            frame.animate().translationY(0f).alpha(1f).setDuration(260).withLayer()
                 .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
             a.libraryOpened()
             ShortcutIndex.refresh(a)
@@ -169,7 +169,7 @@ class Library(private val a: LauncherActivity) {
         isOpen = false
         (a.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
         search.clearFocus()
-        frame.animate().translationY(a.resources.displayMetrics.heightPixels * 0.12f).alpha(0f).setDuration(170)
+        frame.animate().translationY(a.resources.displayMetrics.heightPixels * 0.12f).alpha(0f).setDuration(170).withLayer()
             .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
             .withEndAction { (frame.parent as? ViewGroup)?.removeView(frame) }.start()
         a.libraryClosed()
@@ -379,7 +379,7 @@ class Library(private val a: LauncherActivity) {
                     // List style: sort A–Z, most used or recently updated
                     val sort = if (classic) Prefs.listSort else 0
                     val sorted = when (sort) {
-                        1 -> apps.sortedByDescending { Apps.launches(it.key) }
+                        1 -> Store.obj("launches").let { o -> apps.sortedByDescending { o.optInt(it.key) } }
                         2 -> apps.sortedByDescending { it.updated }
                         else -> apps
                     }
@@ -482,8 +482,9 @@ class Library(private val a: LauncherActivity) {
         }
         val ql = q.lowercase()
         val pool = all.filter { it.profile != Profiles.PRIVATE || (Prefs.privateInSearch && privateVisible()) }
+        val used = Store.obj("launches")   // read once, not once per comparison
         val found = pool.mapNotNull { app -> score(app, ql).takeIf { it > 0 }?.let { app to it } }
-            .sortedWith(compareByDescending<Pair<AppInfo, Int>> { it.second }.thenByDescending { Apps.launches(it.first.key) })
+            .sortedWith(compareByDescending<Pair<AppInfo, Int>> { it.second }.thenByDescending { used.optInt(it.first.key) })
         if (found.isNotEmpty()) {
             out.add(Row(0, "Apps"))
             found.forEach { out.add(Row(1, app = it.first)) }
@@ -639,7 +640,7 @@ class Library(private val a: LauncherActivity) {
         v.showLabel = true
         v.item = AppItem(app.key)
         v.label = app.label
-        v.icon = Icons.cached(app) ?: Icons.get(a, app)
+        v.icon = Icons.getAsync(a, app) { b -> v.icon = b; v.invalidate() }
         v.badge = Badges.count(app.pkg)
         v.onTap = { launch(app, it) }
         v.onLong = { a.showMenu(it, app, true) }
@@ -727,7 +728,7 @@ class Library(private val a: LauncherActivity) {
         box.scaleX = 0.8f
         box.scaleY = 0.8f
         box.alpha = 0f
-        box.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).setInterpolator(android.view.animation.OvershootInterpolator(0.8f)).start()
+        box.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).withLayer().setInterpolator(android.view.animation.OvershootInterpolator(0.8f)).start()
         overlay = ov
     }
 
@@ -812,7 +813,8 @@ class Library(private val a: LauncherActivity) {
                     val v = holder.itemView as LinearLayout
                     val app = r.app ?: return
                     val iv = v.getChildAt(0) as android.widget.ImageView
-                    iv.setImageBitmap(Icons.cached(app) ?: Icons.get(a, app))
+                    iv.tag = app.key
+                    iv.setImageBitmap(Icons.getAsync(a, app) { b -> if (iv.tag == app.key) iv.setImageBitmap(b) })
                     (v.getChildAt(1) as android.widget.TextView).text = app.label
                     val n = Badges.count(app.pkg)
                     val b = v.getChildAt(2) as android.widget.TextView
@@ -830,7 +832,12 @@ class Library(private val a: LauncherActivity) {
                     v.item = AppItem(app.key)
                     v.slot = null
                     v.label = app.label
-                    v.icon = Icons.cached(app) ?: Icons.get(a, app)
+                    v.icon = Icons.getAsync(a, app) { b ->
+                        if ((v.item as? AppItem)?.key == app.key) {
+                            v.icon = b
+                            v.invalidate()
+                        }
+                    }
                     v.badge = Badges.count(app.pkg)
                     v.hiddenForDrag = false
                     v.onTap = { launch(app, it) }
@@ -1031,7 +1038,8 @@ class LibraryBox(private val a: LauncherActivity) : View(a) {
     private fun left(): Float = (width - side()) / 2f
     private val top = 4f * resources.displayMetrics.density
 
-    private fun icon(app: AppInfo): android.graphics.Bitmap = Icons.cached(app) ?: Icons.get(a, app)
+    /** never decodes on the main thread: a missing icon is drawn as soon as it is ready */
+    private fun icon(app: AppInfo): android.graphics.Bitmap? = Icons.getAsync(a, app) { invalidate() }
 
     override fun onDraw(c: Canvas) {
         val s = side()
@@ -1056,7 +1064,8 @@ class LibraryBox(private val a: LauncherActivity) : View(a) {
             if (q < 3 || apps.size <= 4) {
                 val app = apps.getOrNull(q) ?: continue
                 rect.set(cx, cy, cx + cell, cy + cell)
-                c.drawBitmap(icon(app), null, rect, bmp)
+                icon(app)?.let { c.drawBitmap(it, null, rect, bmp) }
+                badgeDot(c, app, cx + cell, cy, cell)
             } else {
                 val gap = cell * 0.1f
                 val m = (cell - gap) / 2
@@ -1064,12 +1073,40 @@ class LibraryBox(private val a: LauncherActivity) : View(a) {
                     val mx = cx + (k % 2) * (m + gap)
                     val my = cy + (k / 2) * (m + gap)
                     rect.set(mx, my, mx + m, my + m)
-                    c.drawBitmap(icon(apps[3 + k]), null, rect, bmp)
+                    icon(apps[3 + k])?.let { c.drawBitmap(it, null, rect, bmp) }
                 }
             }
         }
+        // the small group: one dot when any of its apps has news
+        if (apps.size > 4 && Prefs.badges != 2 && apps.drop(3).any { Badges.count(it.pkg) > 0 }) {
+            val cx = l + pad + cell + pad
+            val cy = top + pad + cell + pad
+            dot.color = 0xFFFF3B30.toInt()
+            c.drawCircle(cx + cell - 2f * d, cy + 2f * d, 5f * d, dot)
+        }
         text.textSize = 13f * d
         c.drawText(title, width / 2f, top + s + 17f * d, text)
+    }
+
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val num = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textAlign = Paint.Align.CENTER
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+
+    /** Notification badge on one of the big icons, as on the home screen. */
+    private fun badgeDot(c: Canvas, app: AppInfo, right: Float, top: Float, cell: Float) {
+        val n = Badges.count(app.pkg)
+        val mode = Prefs.badges
+        if (n <= 0 || mode == 2) return
+        val r = if (mode == 1) 5f * d else kotlin.math.max(8f * d, cell * 0.17f)
+        dot.color = 0xFFFF3B30.toInt()
+        c.drawCircle(right - r * 0.5f, top + r * 0.5f, r, dot)
+        if (mode == 0) {
+            num.textSize = r * 1.1f
+            c.drawText(if (n > 99) "99+" else n.toString(), right - r * 0.5f, top + r * 0.5f + r * 0.4f, num)
+        }
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {

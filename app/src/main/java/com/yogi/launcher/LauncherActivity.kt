@@ -38,6 +38,8 @@ class LauncherActivity : AppCompatActivity() {
     lateinit var pager: Pager
     private lateinit var dots: PageDots
     private lateinit var dock: LinearLayout
+    /** Pixel-style search bar under the dock (Settings → Home screen) */
+    private lateinit var searchBar: android.widget.TextView
     private lateinit var editBar: LinearLayout
     private lateinit var highlight: View
     private val builtinViews = ArrayList<BuiltinWidget>()
@@ -90,6 +92,8 @@ class LauncherActivity : AppCompatActivity() {
         override fun run() {
             for (b in builtinViews) b.invalidate()
             for (v in liveViews) v.invalidate()
+            for (g in glanceViews) g.refresh()
+            for (g in agendaViews) g.refresh()
             val now = System.currentTimeMillis()
             h.postDelayed(this, 60_000L - now % 60_000L + 50)
         }
@@ -117,6 +121,14 @@ class LauncherActivity : AppCompatActivity() {
         home.addView(dots, LinearLayout.LayoutParams(MATCH, dp(22)))
         val dockH = iconPx + dp(26)
         home.addView(dock, LinearLayout.LayoutParams(MATCH, dockH).apply { setMargins(dp(12), dp(2), dp(12), dp(10)) })
+        searchBar = label("🔍   Search apps, contacts, the web", 16f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), 0, dp(20), 0)
+            setShadowLayer(4f, 0f, 1f, 0x66000000)
+            setOnClickListener { openLibrary(true) }
+        }
+        home.addView(searchBar, LinearLayout.LayoutParams(MATCH, dp(50)).apply { setMargins(dp(16), 0, dp(16), dp(10)) })
+        styleSearchBar()
         root.addView(home, FrameLayout.LayoutParams(MATCH, MATCH))
 
         highlight = View(this)
@@ -173,6 +185,7 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         Badges.listener = null
+        WidgetHost.forget(this)
         try { unregisterReceiver(profileReceiver) } catch (_: Exception) {}
         try {
             (getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps).unregisterCallback(laCallback)
@@ -212,6 +225,11 @@ class LauncherActivity : AppCompatActivity() {
         val cellW = w / Prefs.cols
         iconPx = (min(cellW * 0.64f, dp(60).toFloat()) * Prefs.iconScale).toInt()
         Icons.size = iconPx
+    }
+
+    private fun styleSearchBar() {
+        searchBar.visibility = if (Store.bool("dock_search", false)) View.VISIBLE else View.GONE
+        searchBar.background = ripple(WallColors.glass(0x40), 25f)
     }
 
     private fun barButton(text: String, onClick: () -> Unit) =
@@ -349,6 +367,8 @@ class LauncherActivity : AppCompatActivity() {
         suggestViews.clear()
         musicViews.clear()
         screenViews.clear()
+        glanceViews.clear()
+        agendaViews.clear()
         val margin = sideMargin()
         for ((p, page) in Home.pages.withIndex()) {
             val g = GridPage(this, Home.cols, Home.rows)
@@ -397,9 +417,14 @@ class LauncherActivity : AppCompatActivity() {
                 v.label = item.name
                 v.minis = item.apps.take(12).mapNotNull { k -> Apps.get(k)?.let { Icons.cached(it) ?: Icons.get(this, it) } }
             }
+            is ShortcutItem -> {
+                v.label = item.name
+                v.icon = Pins.icon(this, item)
+            }
             is WidgetItem -> return null
         }
         v.onTap = { tapped(it) }
+        if (item is AppItem) v.onSwipeUp = { iconSwipe(it) }
         v.onLong = { showMenu(it) }
         v.onDrag = { startDrag(it) }
         v.onRemove = { removeIcon(it) }
@@ -423,8 +448,79 @@ class LauncherActivity : AppCompatActivity() {
                 val app = if (direct) Apps.get(it.apps[cell]) else null
                 if (app != null) Apps.launch(this, app, v) else openFolder(it, v)
             }
+            is ShortcutItem -> if (!editing) Pins.launch(this, it, v)
             else -> Unit
         }
+    }
+
+    // ===================================================================== swipe up on an icon (Nova style)
+
+    /** Runs the swipe-up action of a home icon. False when it has none (then swipe up opens the App Library). */
+    @android.annotation.SuppressLint("NewApi")
+    private fun iconSwipe(v: IconView): Boolean {
+        if (editing) return false
+        val app = (v.item as? AppItem)?.let { Apps.get(it.key) } ?: return false
+        val act = Store.obj("swipe_up").optString(app.key)
+        if (act.isEmpty()) return false
+        val what = act.substringAfter(':').substringBefore('|')
+        v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        when {
+            act.startsWith("s:") && Build.VERSION.SDK_INT >= 25 -> try {
+                (getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps).startShortcut(app.pkg, what, null, null, app.user)
+            } catch (_: Exception) {
+                toast("That shortcut is not available any more")
+            }
+            act.startsWith("a:") -> Apps.get(what)?.let { Apps.launch(this, it, v) } ?: toast("That app is not installed any more")
+            else -> return false
+        }
+        return true
+    }
+
+    private fun swipeName(key: String): String {
+        val act = Store.obj("swipe_up").optString(key)
+        if (act.isEmpty()) return "nothing"
+        val name = act.substringAfter('|', "")
+        return if (act.startsWith("a:")) "open " + (Apps.get(act.substringAfter(':').substringBefore('|'))?.label ?: name) else name
+    }
+
+    private fun setSwipe(key: String, value: String) {
+        val o = Store.obj("swipe_up")
+        if (value.isEmpty()) o.remove(key) else o.put(key, value)
+        Store.setObj("swipe_up", o)
+        toast(if (value.isEmpty()) "Swipe up on this icon opens the App Library again" else "Swipe up on the icon to use it")
+    }
+
+    /** Choose what a swipe up on this icon does: one of its shortcuts, another app, or nothing. */
+    @android.annotation.SuppressLint("NewApi")
+    private fun pickSwipe(app: AppInfo) {
+        val sc = shortcuts(app, 8)
+        val names = ArrayList<String>()
+        names.add("Nothing (opens the App Library)")
+        for (s in sc) names.add("↗  " + (s.shortLabel ?: s.longLabel ?: s.id))
+        names.add("📱  Open another app…")
+        AlertDialog.Builder(this)
+            .setTitle("Swipe up on " + app.label)
+            .setItems(names.toTypedArray()) { _, i ->
+                when {
+                    i == 0 -> setSwipe(app.key, "")
+                    i <= sc.size -> {
+                        val s = sc[i - 1]
+                        setSwipe(app.key, "s:" + s.id + "|" + (s.shortLabel ?: s.id))
+                    }
+                    else -> {
+                        val all = Apps.list.filter { it.key != app.key && it.profile != Profiles.PRIVATE }
+                        AlertDialog.Builder(this)
+                            .setTitle("Swipe up opens…")
+                            .setItems(all.map { it.label }.toTypedArray()) { _, j ->
+                                setSwipe(app.key, "a:" + all[j].key + "|" + all[j].label)
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     fun updateBadges() {
@@ -487,6 +583,12 @@ class LauncherActivity : AppCompatActivity() {
         when (val it = v.item) {
             is AppItem -> {
                 Home.removeAt(slot)
+                Home.save()
+                buildHome()
+            }
+            is ShortcutItem -> {
+                Home.removeAt(slot)
+                Pins.forget(this, it)
                 Home.save()
                 buildHome()
             }
@@ -743,7 +845,7 @@ class LauncherActivity : AppCompatActivity() {
         box.addView(v, LinearLayout.LayoutParams(MATCH, dp(1)).apply { setMargins(dp(8), dp(2), dp(8), dp(2)) })
     }
 
-    private fun shortcuts(app: AppInfo): List<ShortcutInfo> {
+    private fun shortcuts(app: AppInfo, max: Int = 4): List<ShortcutInfo> {
         if (Build.VERSION.SDK_INT < 25) return emptyList()
         return try {
             val la = getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps
@@ -753,7 +855,7 @@ class LauncherActivity : AppCompatActivity() {
                 .setActivity(app.component)
                 .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
                     LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
-            (la.getShortcuts(q, app.user) ?: emptyList()).sortedBy { it.rank }.take(4)
+            (la.getShortcuts(q, app.user) ?: emptyList()).sortedBy { it.rank }.take(max)
         } catch (_: Exception) {
             emptyList()
         }
@@ -819,8 +921,10 @@ class LauncherActivity : AppCompatActivity() {
                         toast("Added to the home screen")
                     } else toast("Already on the home screen")
                 }
+                menuRow(box, "🗂", "Group: " + Apps.drawerCategory(app) + " · move") { pickGroup(app) }
             } else {
                 menuRow(box, "✎", "Edit Home Screen") { setEdit(true) }
+                menuRow(box, "⇡", "Swipe up: " + swipeName(app.key)) { pickSwipe(app) }
                 val slot = iv?.slot
                 if (slot != null && !Prefs.lockLayout) {
                     menuRow(box, "⊖", if (slot.area == Slot.FOLDER) "Remove from folder" else "Remove from Home") {
@@ -854,6 +958,16 @@ class LauncherActivity : AppCompatActivity() {
             // phone makers mark many removable apps as "system", so offer it for every app; Android says if it can't
             if (app.pkg != packageName) menuRow(box, "🗑", if (Apps.isSystem(app)) "Uninstall / disable" else "Uninstall",
                 0xFFFF6961.toInt()) { Apps.uninstall(this, app) }
+        } else if (item is ShortcutItem) {
+            menuRow(box, "↗", "Open " + item.name) { Pins.launch(this, item, v) }
+            menuRow(box, "✎", "Edit Home Screen") { setEdit(true) }
+            val slot = iv?.slot
+            if (slot != null && !Prefs.lockLayout) menuRow(box, "⊖", "Remove from Home", 0xFFFF6961.toInt()) {
+                Home.removeAt(slot)
+                Pins.forget(this, item)
+                Home.save()
+                buildHome()
+            }
         } else if (item is FolderItem) {
             menuRow(box, "✎", "Rename folder") { renameFolder(item) }
             if (iv?.slot?.area == Slot.PAGE) {
@@ -891,6 +1005,22 @@ class LauncherActivity : AppCompatActivity() {
             p.showAtLocation(root, Gravity.NO_GRAVITY, x, y)
         } catch (_: Exception) {
         }
+    }
+
+    /** Move an app to another App Library group (kept until you pick Automatic). */
+    private fun pickGroup(app: AppInfo) {
+        val cats = Apps.CATEGORY_ORDER
+        val own = Apps.chosenCategory(app.key)
+        val names = listOf("✨  Automatic") + cats.map { (if (it == own) "✅  " else "      ") + it }
+        AlertDialog.Builder(this)
+            .setTitle("Group for " + app.label)
+            .setItems(names.toTypedArray()) { _, i ->
+                Apps.setCategory(app.key, if (i == 0) "" else cats[i - 1])
+                library?.reload()
+                toast(if (i == 0) "Group chosen automatically" else "Moved to " + cats[i - 1])
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun renameFolder(f: FolderItem) {
@@ -1104,7 +1234,7 @@ class LauncherActivity : AppCompatActivity() {
                 col.scaleY = 0.85f
             }
             col.animate().scaleX(1f).scaleY(1f).translationX(0f).translationY(0f).alpha(1f)
-                .setDuration(300).setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
+                .setDuration(300).withLayer().setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
         }
     }
 
@@ -1112,6 +1242,12 @@ class LauncherActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(req: Int, perms: Array<out String>, res: IntArray) {
         super.onRequestPermissionsResult(req, perms, res)
         if (req == REQ_CONTACTS) library?.reload()
+        if (req == REQ_CAL) {
+            if (Cal.allowed(this)) {
+                for (g in glanceViews) g.refresh(true)
+                for (g in agendaViews) g.refresh(true)
+            } else toast("Calendar not allowed · you can allow it in App info → Permissions")
+        }
     }
 
     fun askContacts() {
@@ -1120,6 +1256,12 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private val REQ_CONTACTS = 4400
+    private val REQ_CAL = 4500
+
+    /** Calendar widgets ask for calendar access the first time you tap them. */
+    fun askCalendar() {
+        if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(android.Manifest.permission.READ_CALENDAR), REQ_CAL)
+    }
 
     fun closeFolder(rebuild: Boolean = true) {
         val v = folderView ?: return
@@ -1133,7 +1275,7 @@ class LauncherActivity : AppCompatActivity() {
         } else {
             // quick fade back into the icon
             v.isClickable = false
-            v.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(150)
+            v.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(150).withLayer()
                 .withEndAction { root.removeView(v) }.start()
         }
     }
@@ -1186,19 +1328,58 @@ class LauncherActivity : AppCompatActivity() {
         if (library?.isOpen == true) library?.close() else closeAll()
     }
 
+    /** A setting changed from inside the launcher (welcome tips): new sizes, then a fresh home screen. */
+    private fun applyNow() {
+        builtVersion = Prefs.version
+        computeSizes()
+        library?.close()
+        library = null
+        (dock.layoutParams as LinearLayout.LayoutParams).height = iconPx + dp(26)
+        dock.requestLayout()
+        styleSearchBar()
+        home.post {
+            fitRows()
+            Home.save()
+            buildHome()
+        }
+    }
+
+    /** First start: how it works in a few big lines, and one tap for each thing worth turning on. */
     private fun welcome() {
         if (Store.bool("welcomed")) return
         Store.setBool("welcomed", true)
         val body = vbox()
-        body.addView(label("A calm, fast home screen. Swipe up for all apps, swipe down for notifications, " +
-            "hold an icon to move it, drop it on another icon to make a folder. Private space and work apps have their own tabs in the App Library.", 14f, C.SUB))
+        for (t in listOf("👆  Swipe up: all your apps and search", "👇  Swipe down: notifications",
+            "✋  Hold an icon: move it, or see its shortcuts", "📁  Drop an icon on another: a folder",
+            "🔒  Double-tap empty space: lock the phone")) {
+            body.addView(label(t, 16f, C.TEXT).lin(b = dp(8)))
+        }
+        body.addView(label("Turn on what you like (you can change it later in Settings):", 14f, C.SUB).lin(t = dp(6), b = dp(4)))
         if (!System2.isDefaultLauncher(this)) {
-            body.addView(pill("🏠  Make Yogi Launcher my home screen") { System2.askDefault(this) }.lin(t = dp(14)))
+            body.addView(pill("🏠  Make Yogi Launcher my home screen") { System2.askDefault(this) }.lin(t = dp(8)))
         }
+        val big = Prefs.iconScale >= 1.2f && Prefs.labelSize >= 14
+        if (!big) body.addView(pill("🔠  Bigger icons and text (easier to read)", C.CARD2) {
+            Store.setInt("icon_scale", 120)
+            Store.setInt("label_size", 14)
+            Prefs.bump()
+            applyNow()
+            toast("Bigger icons and text are on")
+        }.lin(t = dp(8)))
+        if (!Store.bool("dock_search", false)) body.addView(pill("🔍  Search bar under the dock", C.CARD2) {
+            Store.setBool("dock_search", true)
+            Prefs.bump()
+            applyNow()
+        }.lin(t = dp(8)))
         if (!Badges.allowed(this)) {
-            body.addView(pill("🔴  Show notification badges", C.CARD2) { Badges.openSettings(this) }.lin(t = dp(10)))
+            body.addView(pill("🔴  Show notification badges", C.CARD2) { Badges.openSettings(this) }.lin(t = dp(8)))
         }
-        sheet("Welcome to Yogi Launcher ✨", body)
+        if (!Prefs.doubleTapLock || LockService.instance == null) {
+            body.addView(pill("🔒  Double-tap to lock", C.CARD2) { Access.ask(this, true) }.lin(t = dp(8)))
+        }
+        val sv = ScrollView(this)
+        sv.addView(body)
+        sheet("Welcome to Yogi Launcher ✨", sv)
     }
 
     // ===================================================================== lifecycle
@@ -1242,6 +1423,7 @@ class LauncherActivity : AppCompatActivity() {
             }
             (dock.layoutParams as LinearLayout.LayoutParams).height = iconPx + dp(26)
             dock.requestLayout()
+            styleSearchBar()
             pager.post {
                 fitRows()
                 if (Home.isEmpty()) Home.firstRun(this, Apps.list)
@@ -1254,6 +1436,19 @@ class LauncherActivity : AppCompatActivity() {
             for (s in suggestViews) s.refresh()
             for (m in musicViews) m.listen()
             for (s in screenViews) s.refresh()
+            for (g in glanceViews) g.refresh(true)
+            for (g in agendaViews) g.refresh(true)
+            // a shortcut was pinned from another app (Chrome "Add to home screen", a WhatsApp chat…)
+            if (Pins.changed) {
+                Pins.changed = false
+                Home.load()
+                buildHome()
+            }
+        }
+        if (ready && Store.bool("welcome_again")) {
+            Store.setBool("welcome_again", false)
+            Store.setBool("welcomed", false)
+            h.postDelayed({ welcome() }, 300)
         }
         h.removeCallbacks(minuteTick)
         h.post(minuteTick)
@@ -1280,6 +1475,8 @@ class LauncherActivity : AppCompatActivity() {
     private val suggestViews = ArrayList<SuggestRow>()
     private val musicViews = ArrayList<MusicWidget>()
     private val screenViews = ArrayList<ScreenTimeWidget>()
+    private val glanceViews = ArrayList<GlanceWidget>()
+    private val agendaViews = ArrayList<AgendaWidget>()
 
     /** The view of one widget (also used for each card of a smart stack). */
     private fun widgetInner(w: WidgetItem, sw: Int, sh: Int): View = when (w.kind) {
@@ -1291,6 +1488,8 @@ class LauncherActivity : AppCompatActivity() {
         "music" -> MusicWidget(this, sh >= 2 && sw >= 3).also { musicViews.add(it) }
         "note" -> NoteWidget(this, w.id)
         "screen" -> ScreenTimeWidget(this, sh).also { screenViews.add(it) }
+        "glance" -> GlanceWidget(this).also { glanceViews.add(it) }
+        "agenda" -> AgendaWidget(this, sh).also { agendaViews.add(it) }
         else -> {
             val b = BuiltinWidget(this, w.kind, w.style)
             b.zones = cities(w)
@@ -1313,8 +1512,8 @@ class LauncherActivity : AppCompatActivity() {
         } else widgetInner(w, w.sw, w.sh)
         val glass = when (w.kind) {
             "app" -> when (w.style) { 1 -> false; 2 -> true; else -> Prefs.widgetGlass }
-            "stack" -> Prefs.widgetGlass || w.kids.any { it.kind in setOf("app", "music", "note", "screen") }
-            "music", "note", "screen" -> true
+            "stack" -> Prefs.widgetGlass || w.kids.any { it.kind in setOf("app", "music", "note", "screen", "agenda") }
+            "music", "note", "screen", "agenda" -> true
             else -> false
         }
         val f = WidgetHost.frame(this, inner, 26f, glass = glass)
@@ -1343,6 +1542,8 @@ class LauncherActivity : AppCompatActivity() {
 
     /** Built-in cards that can go into a smart stack: (name, kind, style). */
     private val STACKABLE = listOf(
+        Triple("At a glance (date, next event, alarm)", "glance", 0),
+        Triple("Calendar: today & tomorrow", "agenda", 0),
         Triple("Smart suggestions", "suggest", 0),
         Triple("Now playing (music)", "music", 0),
         Triple("Screen time today", "screen", 0),
@@ -1367,6 +1568,8 @@ class LauncherActivity : AppCompatActivity() {
         "suggest" -> "Suggestions"
         "music" -> "Now playing"
         "screen" -> "Screen time"
+        "glance" -> "At a glance"
+        "agenda" -> "Calendar"
         else -> o.kind.replaceFirstChar { it.uppercase() }
     }
 
@@ -1474,6 +1677,8 @@ class LauncherActivity : AppCompatActivity() {
             "music" -> listOf(Home.cols to 2, Home.cols to 1, 2 to 2)
             "note" -> listOf(2 to 2, Home.cols to 2, Home.cols to 1, Home.cols to 3)
             "screen" -> listOf(Home.cols to 2, 2 to 2, Home.cols to 1)
+            "glance" -> listOf(Home.cols to 1, Home.cols to 2)
+            "agenda" -> listOf(Home.cols to 2, Home.cols to 3, Home.cols to 1, 2 to 2)
             "date", "battery" -> listOf(2 to 2, 1 to 1, 2 to 1)
             "month" -> listOf(Home.cols to 3, 2 to 2, Home.cols to 4, (Home.cols - 1).coerceAtLeast(2) to 3)
             "clock" -> listOf(Home.cols to 2, Home.cols to 3, 2 to 2, Home.cols to 1)
@@ -1581,8 +1786,8 @@ class LauncherActivity : AppCompatActivity() {
         val (w, hgt) = when (kind) {
             "clock", "stack" -> Home.cols to 2
             "month" -> Home.cols to 3
-            "suggest" -> Home.cols to 1
-            "music", "screen" -> Home.cols to 2
+            "suggest", "glance" -> Home.cols to 1
+            "music", "screen", "agenda" -> Home.cols to 2
             else -> 2 to 2
         }
         val item = WidgetItem(kind, -1, w, hgt, style)

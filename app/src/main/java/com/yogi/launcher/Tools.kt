@@ -118,7 +118,7 @@ class ScreenTimeWidget(ctx: Context, private val rows: Int) : LinearLayout(ctx) 
             row.gravity = Gravity.CENTER_VERTICAL
             val app = Apps.forPackage(pkg)
             val ic = ImageView(context)
-            app?.let { ic.setImageBitmap(Icons.get(context, it)) }
+            app?.let { ic.setImageBitmap(Icons.getAsync(context, it) { b -> ic.setImageBitmap(b) }) }
             row.addView(ic, LayoutParams(context.dp(20), context.dp(20)))
             row.addView(context.whiteText(13f).apply {
                 text = app?.label ?: pkg

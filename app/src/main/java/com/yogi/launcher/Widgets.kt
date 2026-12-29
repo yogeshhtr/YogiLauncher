@@ -51,10 +51,19 @@ object WidgetHost {
             host(ctx).createView(ctx, id, info).also {
                 it.setPadding(0, 0, 0, 0)
                 views[id] = it
+                // a new view must be told its size again, or it keeps the default (often empty) layout
+                sizes.remove(id)
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** The activity is going away: drop its widget views (they hold on to it). */
+    fun forget(ctx: Context) {
+        val it = views.entries.iterator()
+        while (it.hasNext()) if (it.next().value.context === ctx) it.remove()
+        sizes.clear()
     }
 
     fun delete(ctx: Context, id: Int) {
@@ -153,19 +162,16 @@ class WidgetsPage(private val a: LauncherActivity) {
         val keep = ArrayList<Int>()
         val awm = WidgetHost.manager(a)
         for (id in ids()) {
+            // Android can't find a widget for a moment while its app updates: keep it (shown as "not available")
+            // instead of deleting it for good. Only the person removes widgets.
             val info = try { awm.getAppWidgetInfo(id) } catch (_: Exception) { null }
-            if (info == null) {
-                WidgetHost.delete(a, id)
-                continue
-            }
             keep.add(id)
-            val hv = WidgetHost.create(a, id)
+            val hv = if (info != null) WidgetHost.create(a, id) else null
             val frame = WidgetHost.frame(a, hv ?: WidgetHost.broken(a) { build() }, glass = Prefs.widgetGlass)
             frame.onLong = { remove(id) }
-            val hgt = maxOf(info.minHeight, a.dp(110)) + a.dp(16)
+            val hgt = maxOf(info?.minHeight ?: 0, a.dp(110)) + a.dp(16)
             col.addView(frame, LinearLayout.LayoutParams(MATCH, hgt).apply { setMargins(0, a.dp(6), 0, a.dp(6)) })
         }
-        if (keep.size != ids().size) saveIds(keep)
         col.addView(a.pill("＋  Add a widget", 0x553A3A3C) { openPicker(false) }.lin(t = a.dp(12)))
         if (keep.isEmpty()) {
             col.addView(a.label("Add your favourite widgets: clock, weather, calendar, notes, music, Yogi apps…",
@@ -175,6 +181,8 @@ class WidgetsPage(private val a: LauncherActivity) {
 
     /** Yogi widgets that are drawn by the launcher itself: (name, kind, style, w, h). */
     private fun builtins(): List<Triple<String, String, Int>> = listOf(
+        Triple("At a glance: date, next event, alarm", "glance", 0),
+        Triple("Calendar: today & tomorrow", "agenda", 0),
         Triple("Smart stack (swipe to flip)", "stack", 0),
         Triple("Smart suggestions (apps for now)", "suggest", 0),
         Triple("Now playing: music controls", "music", 0),
@@ -253,7 +261,7 @@ class WidgetsPage(private val a: LauncherActivity) {
             if (home) {
                 val bs = builtins().filter { ql.isEmpty() || it.first.lowercase().contains(ql) || "yogi".contains(ql) }
                 if (bs.isNotEmpty()) list.addView(a.section("YOGI WIDGETS").apply { setPadding(a.dp(4), a.dp(10), 0, a.dp(4)) })
-                val emo = mapOf("clock" to "🕐", "month" to "🗓", "date" to "📅", "battery" to "🔋", "stack" to "🗂", "suggest" to "✨", "music" to "🎵", "screen" to "⏳", "note" to "📝")
+                val emo = mapOf("clock" to "🕐", "month" to "🗓", "date" to "📅", "battery" to "🔋", "stack" to "🗂", "suggest" to "✨", "music" to "🎵", "screen" to "⏳", "note" to "📝", "glance" to "🌤", "agenda" to "📆")
                 for ((name, kind, style) in bs) list.addView(row(name, "drawn by Yogi Launcher · no battery cost", null, emo[kind] ?: "▦") {
                     a.addBuiltinWidget(kind, style)
                 })
