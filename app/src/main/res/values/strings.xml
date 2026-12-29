@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Yogi Launcher</string>
     <string name="lock_desc">Lets Yogi Launcher lock the screen when you double-tap an empty part of the home screen. It reads nothing on the screen.</string>
+    <string name="stop_desc">Lets the Yogi Launcher battery saver home force stop other apps for you: it opens each app\'s App info page and presses Force stop, behind a black screen. It only works while you stop apps, and only reads the App info screens.</string>
 </resources>

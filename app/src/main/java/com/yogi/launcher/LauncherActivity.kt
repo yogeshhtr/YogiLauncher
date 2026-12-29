@@ -117,9 +117,14 @@ class LauncherActivity : AppCompatActivity() {
     /** Shows the right home: normal, battery saver or text. */
     fun updateMode() {
         val want = wantedMode()
+        if (want != 1) {
+            // saving ended (also after a restart): screen, sync and background back the way they were
+            if (Saving.active) Saving.exit(this)
+            setLowRefresh(false)
+        }
         if (want == mode) {
             when (mode) {
-                1 -> saverHome?.let { it.fill(); it.refresh(); it.stopOthers() }
+                1 -> saverHome?.let { it.fill(); it.refresh(); Saving.applyScreen(this); it.stopApps(true) }
                 2 -> textHome?.fill()
             }
             return
@@ -137,10 +142,12 @@ class LauncherActivity : AppCompatActivity() {
                 val s = SaverHome(this)
                 saverHome = s
                 root.addView(s.view, 1, FrameLayout.LayoutParams(MATCH, MATCH))
+                Saving.enter(this)
+                setLowRefresh(true)
                 s.applyInsets()
                 s.fill()
                 s.refresh()
-                s.stopOthers()
+                s.stopApps(true)
                 widgets.stopListening()   // Android widgets stop updating while saving battery
             }
             2 -> {
@@ -154,6 +161,63 @@ class LauncherActivity : AppCompatActivity() {
         home.visibility = if (want == 0) View.VISIBLE else View.GONE
         if (want != 1 && started) widgets.startListening()
     }
+
+    /** Builds the alternate home again (text theme or size changed). */
+    fun resetMode() {
+        if (mode == 0) return
+        val m = mode
+        textHome?.let { root.removeView(it.view) }
+        saverHome?.let { root.removeView(it.view) }
+        textHome = null
+        saverHome = null
+        mode = 0
+        updateMode()
+    }
+
+    /** true while the saver home asked the screen for its lowest refresh rate */
+    var lowRefresh = false
+        private set
+
+    /** The saver home runs the screen at its lowest refresh rate (60 Hz instead of 90/120 Hz). */
+    private fun setLowRefresh(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 23) return
+        try {
+            val lp = window.attributes
+            if (on) {
+                @Suppress("DEPRECATION")
+                val d = windowManager.defaultDisplay
+                val cur = d.mode
+                val low = d.supportedModes.filter { it.physicalWidth == cur.physicalWidth && it.physicalHeight == cur.physicalHeight }
+                    .minByOrNull { it.refreshRate }
+                if (low != null && low.refreshRate < cur.refreshRate - 1f) {
+                    lp.preferredDisplayModeId = low.modeId
+                    lowRefresh = true
+                } else lowRefresh = d.supportedModes.size <= 1
+            } else {
+                if (!lowRefresh) return
+                lp.preferredDisplayModeId = 0
+                lowRefresh = false
+            }
+            window.attributes = lp
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Text mode: pin files (or one folder) with Android's own picker. */
+    fun pickFiles(dir: Boolean) {
+        try {
+            val i = if (dir) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            else Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            startActivityForResult(i, if (dir) REQ_DIR else REQ_FILES)
+        } catch (_: Exception) {
+            toast("No file picker on this phone")
+        }
+    }
+
+    private val REQ_FILES = 4600
+    private val REQ_DIR = 4601
 
     /** "Normal home for now": until battery saver goes off and on again. */
     fun leaveSaver() {
@@ -1570,6 +1634,15 @@ class LauncherActivity : AppCompatActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_FILES || requestCode == REQ_DIR) {
+            if (resultCode == RESULT_OK && data != null) {
+                val clip = data.clipData
+                if (clip != null) for (k in 0 until clip.itemCount) TextFiles.add(this, clip.getItemAt(k).uri, false)
+                else data.data?.let { TextFiles.add(this, it, requestCode == REQ_DIR) }
+                textHome?.picked()
+            }
+            return
+        }
         if (requestCode == REQ_HIDDEN) {
             if (resultCode == RESULT_OK) h.postDelayed({ showHidden() }, 150)
             return

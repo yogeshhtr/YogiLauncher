@@ -472,17 +472,17 @@ object Apps {
     val COLOUR_DOTS = listOf(0xFFFF453A.toInt(), 0xFFFF9F0A.toInt(), 0xFFFFD60A.toInt(), 0xFF30D158.toInt(), 0xFF40C8E0.toInt(),
         0xFF0A84FF.toInt(), 0xFFBF5AF2.toInt(), 0xFFFF375F.toInt(), 0xFF8E8E93.toInt())
 
-    private val clockPkgs = setOf("com.google.android.deskclock", "com.android.deskclock", "com.sec.android.app.clockpackage",
+    val clockPackages = setOf("com.google.android.deskclock", "com.android.deskclock", "com.sec.android.app.clockpackage",
         "com.oneplus.deskclock", "com.coloros.alarmclock", "com.oplus.alarmclock", "com.nothing.clock", "com.motorola.timeweatherwidget",
         "com.miui.clock", "com.huawei.deskclock", "com.vivo.alarmclock", "com.transsion.deskclock")
-    private val calendarPkgs = setOf("com.google.android.calendar", "com.android.calendar", "com.samsung.android.calendar",
+    val calendarPackages = setOf("com.google.android.calendar", "com.android.calendar", "com.samsung.android.calendar",
         "com.miui.calendar", "com.coloros.calendar", "com.oneplus.calendar", "com.nothing.calendar", "com.xiaomi.calendar")
 
     /** 1 = live clock icon · 2 = live calendar icon · 0 = normal. */
     fun liveKind(app: AppInfo): Int = when {
         !Prefs.liveIcons -> 0
-        app.pkg in clockPkgs -> 1
-        app.pkg in calendarPkgs -> 2
+        app.pkg in clockPackages -> 1
+        app.pkg in calendarPackages -> 2
         else -> 0
     }
 

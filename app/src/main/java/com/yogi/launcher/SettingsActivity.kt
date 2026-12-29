@@ -591,12 +591,32 @@ class SettingsActivity : AppCompatActivity() {
         pageTitle(col, "modes")
         val sv = card()
         sv.addView(label("When Android's battery saver is on, the home screen turns into a black saver home: big clock, battery and time left, " +
-            "only the apps you choose. Other apps are stopped in the background and widgets pause.", 14f, C.SUB).lin(b = dp(4)))
+            "only the apps you choose. Other apps are force stopped and the phone saves power for real (below).", 14f, C.SUB).lin(b = dp(4)))
         sv.addView(choice("When battery saver is on", listOf("Saver home", "Normal home"), if (Saver.enabled) 0 else 1) {
             Store.setBool("saver_home", it == 0)
             changed()
         })
         sv.addView(link("✎", "Choose the saver home apps") { Saver.choose(this) { toast("Saved") } })
+        col.addView(sv)
+        col.addView(section("REAL SAVING"))
+        val rs = card()
+        rs.addView(label("While the saver home is on: other apps are force stopped, auto-sync is off, the screen is dimmer, turns off after 30 s " +
+            "and runs at its lowest refresh rate. Everything goes back when battery saver ends. Phone, messages, keyboard and alarms are never stopped.",
+            14f, C.SUB).lin(b = dp(4)))
+        rs.addView(link("⏹", "Force stop helper: " + (if (StopService.instance != null) "on" else "off · turn on")) { StopService.ask(this) })
+        rs.addView(link("#", "Use root (rooted phones): " + when (Root.known) { true -> "yes"; false -> "not found"; null -> "check" }) {
+            Thread {
+                Root.known = null
+                val ok = Root.check()
+                runOnUiThread { toast(if (ok) "Root works · apps will be force stopped and kept from running in the background" else "No root on this phone") }
+            }.start()
+        })
+        rs.addView(link("☀", "Dimmer screen and 30 s timeout: " + (if (Saving.canWriteSystem(this)) "allowed" else "allow")) { Saving.askWriteSystem(this) })
+        rs.addView(choice("Lower the brightness", listOf("Yes", "No"), if (Saving.dim) 0 else 1) {
+            Store.setBool("saver_dim", it == 0)
+            changed()
+        })
+        rs.addView(label("Stopped so far: " + Store.int("sv_stopped", 0) + " apps", 13f, C.SUB).lin(t = dp(4)))
         sv.addView(link("👀", "Try the saver home now") {
             Store.setBool("saver_try", true)
             toast("Go back to the home screen · tap “Normal home for now” to leave")
@@ -609,7 +629,7 @@ class SettingsActivity : AppCompatActivity() {
                 toast("Not available on this phone")
             }
         })
-        col.addView(sv)
+        col.addView(rs)
         col.addView(section("HOME STYLE"))
         val tx = card()
         tx.addView(label("Text mode is a minimal home that looks like a terminal: no icons, only text. Type an app's name and press Enter; " +
@@ -618,6 +638,19 @@ class SettingsActivity : AppCompatActivity() {
             Store.setInt("home_style", it)
             changed()
         })
+        tx.addView(choice("Text colours", listOf("Green", "Amber", "Kitty", "White"), Store.int("text_theme", 0)) {
+            Store.setInt("text_theme", it)
+            changed()
+        })
+        tx.addView(choice("Text size", listOf("Normal", "Large"), Store.int("text_size", 0)) {
+            Store.setInt("text_size", it)
+            changed()
+        })
+        tx.addView(choice("Newest notifications on the text home", listOf("Show", "Hide"), if (Store.bool("text_news", true)) 0 else 1) {
+            Store.setBool("text_news", it == 0)
+            changed()
+        })
+        tx.addView(label("Pin files and folders from the text home: type pin, or pin folder.", 13f, C.SUB).lin(t = dp(4)))
         col.addView(tx)
     }
 

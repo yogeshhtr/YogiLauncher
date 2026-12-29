@@ -5,11 +5,30 @@
 A clean, fast home screen for Android. It is iPhone-simple, has HyperOS-style folders, and adds advanced extras.
 It's small (only AndroidX libraries, no tracking, no ads) and works fully offline.
 
+## New in v21
+* **Battery saver home now really saves power** (everything goes back when battery saver ends, even after a restart):
+  * **other apps are force stopped**, not only their background work. A force-stopped app can't wake itself up, sync or get alarms until you open it again
+    * with the **force stop helper** (Settings → *Battery saver & text mode* → *Force stop helper*, an accessibility switch). It opens each app's App info page and presses *Force stop → OK* for you, behind a black screen with a *Cancel* button, the way Greenify and SD Maid do it
+    * on **rooted phones**: `am force-stop`, and stopped apps are also kept from running in the background at all (Android 9+)
+    * without either, only background work is closed (what Android lets any app do), and the saver home says so
+    * phone, messages, keyboard, clock (alarms), calendar, accessibility helpers and the apps on the saver home are never stopped
+    * stopped again when you come back, if apps have started since (at most every 15 min); *Force stop other apps now* does it at once
+  * **auto-sync off** (mail, photos, contacts) while saving
+  * **dimmer screen and 30 s screen timeout** once you allow *Modify system settings* (one tap from the saver home)
+  * the screen runs at its **lowest refresh rate** (60 Hz instead of 90/120 Hz) on the saver home
+  * a **"Saving power now"** list shows what is really on; anything that is off is yellow, and one tap turns it on
+  * quick switches for Wi-Fi, data, Bluetooth, location and the torch, and *Unplugged 3 h ago · used 18%*
+* **Text mode, stronger** (ideas from kittylauncher, Omalauncher, T-UI and ErcysLauncher):
+  * **pin files and folders** to the text home: type `pin` or `pin folder` (Android's own picker, no storage permission). Files are lettered `[a]`, `[b]`… Tap one to open it
+  * walk through a pinned folder: `cd a`, `ls`, `cd ..`, `cat notes.txt` (shows a text file), `open photo.jpg`, `unpin a`
+  * the newest notifications on the home (`news` for all of them), `call mum`, `torch`, `timer 5 min`, `alarm 6:30`, `5 km in mi`
+  * colours `theme green | amber | kitty | white` and `size large`, also in Settings
+
 ## New in v20
 * **Battery saver home**: when you turn on Android's battery saver, the home screen changes into a different, pure-black launcher:
   * a big clock, the date, the battery level and **about how long it will last** (or how long until it is full while charging)
   * only the apps you chose, as big grey rows that are easy to tap (✎ *Choose apps*)
-  * the other apps are stopped in the background, and Android widgets and blur pause
+  * the other apps are stopped, and Android widgets and blur pause (force stopped since v21)
   * *Normal home for now* leaves it until battery saver goes off and on again. Settings → *Battery saver & text mode* turns it off, or lets you try it now
   * The time left comes from Android (Android 12+) or from how fast your battery drops; until there is enough to go on, it says *Working out how long it lasts…*
   * An app that wakes itself up for calls or messages (WhatsApp, for example) can still start again. Android doesn't let a home app block that.
