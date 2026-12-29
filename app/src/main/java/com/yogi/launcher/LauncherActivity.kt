@@ -83,6 +83,93 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var dim: View
     private var profileState = ""
 
+    // ===================================================================== battery saver home · text mode
+
+    /** 0 normal home · 1 battery saver home · 2 text (terminal) home */
+    private var mode = 0
+    private var saverHome: SaverHome? = null
+    private var textHome: TextHome? = null
+    private var started = false
+
+    /** Battery saver switched on / off, and battery level changes (for the time-left estimate). */
+    private val powerReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: Intent) {
+            if (i.action == android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                // battery saver went off: next time it comes on, the saver home shows again
+                if (!BatteryInfo.saverOn(this@LauncherActivity)) Store.setBool("saver_skip", false)
+                updateMode()
+            } else {
+                BatteryInfo.record(this@LauncherActivity)
+                saverHome?.refresh()
+                textHome?.refresh()
+            }
+        }
+    }
+
+    private fun wantedMode(): Int = when {
+        !ready -> 0
+        Store.bool("saver_try") -> 1
+        Saver.enabled && !Store.bool("saver_skip") && BatteryInfo.saverOn(this) -> 1
+        Store.int("home_style", 0) == 1 -> 2
+        else -> 0
+    }
+
+    /** Shows the right home: normal, battery saver or text. */
+    fun updateMode() {
+        val want = wantedMode()
+        if (want == mode) {
+            when (mode) {
+                1 -> saverHome?.let { it.fill(); it.refresh(); it.stopOthers() }
+                2 -> textHome?.fill()
+            }
+            return
+        }
+        popup?.dismiss()
+        closeFolder(rebuild = false)
+        if (editing) setEdit(false)
+        saverHome?.let { root.removeView(it.view) }
+        textHome?.let { root.removeView(it.view) }
+        saverHome = null
+        textHome = null
+        mode = want
+        when (want) {
+            1 -> {
+                val s = SaverHome(this)
+                saverHome = s
+                root.addView(s.view, 1, FrameLayout.LayoutParams(MATCH, MATCH))
+                s.applyInsets()
+                s.fill()
+                s.refresh()
+                s.stopOthers()
+                widgets.stopListening()   // Android widgets stop updating while saving battery
+            }
+            2 -> {
+                val t = TextHome(this)
+                textHome = t
+                root.addView(t.view, 1, FrameLayout.LayoutParams(MATCH, MATCH))
+                t.applyInsets()
+                t.fill()
+            }
+        }
+        home.visibility = if (want == 0) View.VISIBLE else View.GONE
+        if (want != 1 && started) widgets.startListening()
+    }
+
+    /** "Normal home for now": until battery saver goes off and on again. */
+    fun leaveSaver() {
+        Store.setBool("saver_skip", true)
+        Store.setBool("saver_try", false)
+        updateMode()
+    }
+
+    fun hideKeyboard(v: View) {
+        try {
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+        } catch (_: Exception) {
+        }
+        v.clearFocus()
+    }
+
     /** Private space locked / unlocked, work apps paused / added: reload the app list. */
     private val profileReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: android.content.Context, i: Intent) { reloadApps() }
@@ -92,6 +179,8 @@ class LauncherActivity : AppCompatActivity() {
         override fun run() {
             for (b in builtinViews) b.invalidate()
             for (v in liveViews) v.invalidate()
+            saverHome?.refresh()
+            textHome?.refresh()
             for (g in glanceViews) g.refresh()
             for (g in agendaViews) g.refresh()
             val now = System.currentTimeMillis()
@@ -165,6 +254,8 @@ class LauncherActivity : AppCompatActivity() {
         Badges.listener = {
             updateBadges()
             library?.refreshBadges()
+            saverHome?.fill()
+            textHome?.fill()
         }
         val pf = android.content.IntentFilter()
         for (act in listOf(Intent.ACTION_MANAGED_PROFILE_AVAILABLE, Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE,
@@ -180,6 +271,13 @@ class LauncherActivity : AppCompatActivity() {
             (getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps).registerCallback(laCallback, h)
         } catch (_: Exception) {
         }
+        try {
+            val pw = android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            pw.addAction(Intent.ACTION_BATTERY_CHANGED)
+            androidx.core.content.ContextCompat.registerReceiver(this, powerReceiver, pw,
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
+        } catch (_: Exception) {
+        }
         loadApps()
     }
 
@@ -187,6 +285,7 @@ class LauncherActivity : AppCompatActivity() {
         Badges.listener = null
         WidgetHost.forget(this)
         try { unregisterReceiver(profileReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
         try {
             (getSystemService(LAUNCHER_APPS_SERVICE) as LauncherApps).unregisterCallback(laCallback)
         } catch (_: Exception) {
@@ -205,6 +304,8 @@ class LauncherActivity : AppCompatActivity() {
         (editBar.layoutParams as FrameLayout.LayoutParams).topMargin = insetTop + dp(4)
         editBar.requestLayout()
         library?.applyInsets()
+        saverHome?.applyInsets()
+        textHome?.applyInsets()
         return ins
     }
 
@@ -281,6 +382,7 @@ class LauncherActivity : AppCompatActivity() {
             }
             builtVersion = Prefs.version
             buildHome()
+            updateMode()
         }
     }
 
@@ -1294,6 +1396,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     fun libraryOpened() {
+        if (mode == 1) return   // no blur while saving battery
         blur(true, Prefs.blurLibrary)
     }
 
@@ -1306,7 +1409,7 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     /** Locks with accessibility (keeps fingerprint) or device admin; explains what to turn on if neither works. */
-    private fun lockNow() {
+    fun lockNow() {
         if (!Locker.lock(this)) Access.ask(this, true)
     }
 
@@ -1315,6 +1418,7 @@ class LauncherActivity : AppCompatActivity() {
             popup?.isShowing == true -> popup?.dismiss()
             folderView != null -> closeFolder()
             library?.isOpen == true -> library?.back()
+            mode == 2 && textHome?.back() == true -> Unit
             editing -> setEdit(false)
             ready && pager.current != pager.firstHome -> pager.setPage(pager.firstHome, true)
             else -> return false
@@ -1386,10 +1490,12 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        widgets.startListening()
+        started = true
+        if (mode != 1) widgets.startListening()
     }
 
     override fun onStop() {
+        started = false
         widgets.stopListening()
         super.onStop()
     }
@@ -1450,6 +1556,7 @@ class LauncherActivity : AppCompatActivity() {
             Store.setBool("welcomed", false)
             h.postDelayed({ welcome() }, 300)
         }
+        if (ready) updateMode()
         h.removeCallbacks(minuteTick)
         h.post(minuteTick)
     }

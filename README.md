@@ -5,6 +5,19 @@
 A clean, fast home screen for Android. It is iPhone-simple, has HyperOS-style folders, and adds advanced extras.
 It's small (only AndroidX libraries, no tracking, no ads) and works fully offline.
 
+## New in v20
+* **Battery saver home**: when you turn on Android's battery saver, the home screen changes into a different, pure-black launcher:
+  * a big clock, the date, the battery level and **about how long it will last** (or how long until it is full while charging)
+  * only the apps you chose, as big grey rows that are easy to tap (✎ *Choose apps*)
+  * the other apps are stopped in the background, and Android widgets and blur pause
+  * *Normal home for now* leaves it until battery saver goes off and on again. Settings → *Battery saver & text mode* turns it off, or lets you try it now
+  * The time left comes from Android (Android 12+) or from how fast your battery drops; until there is enough to go on, it says *Working out how long it lasts…*
+  * An app that wakes itself up for calls or messages (WhatsApp, for example) can still start again. Android doesn't let a home app block that.
+* **Text mode**: a minimal home that looks like a terminal, with no icons, only text. Clock, date and a battery bar, your apps numbered `[1] … [9]`, and a `$` prompt:
+  * type part of an app's name and press Enter (typos are fine), or tap any line
+  * commands: `help`, `ls`, `battery`, `calc 2+2` (or just `2+2`), `time`, `lock`, `search …`, `library`, `settings`, `gui` (back to the normal home)
+  * turn it on in Settings → *Battery saver & text mode* → Home style
+
 ## New in v19
 * **At a glance widget** (Pixel): today's date in big letters, your next calendar event, the next alarm, and the battery while it charges or runs low. Add widget → Yogi widgets. It can go in a smart stack too.
 * **Calendar widget**: what's on today and tomorrow, in large text. Tap an event to open it. The calendar is read only, and Android asks for access the first time you tap.

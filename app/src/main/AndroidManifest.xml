@@ -18,6 +18,8 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- "At a glance" and calendar widgets (asked only when you tap one) -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- battery saver home: stops the other apps' background work (normal permission, no prompt) -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
     <!-- Android 11+: see every app with an icon, and the default phone / browser / camera -->
     <queries>

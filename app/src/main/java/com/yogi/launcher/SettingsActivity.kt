@@ -31,6 +31,7 @@ class SettingsActivity : AppCompatActivity() {
         listOf("private", "🔒", "Private space & work apps", "Show, lock, settings, work profile", "private space secret hidden work profile pause lock unlock"),
         listOf("wallpaper", "🖼", "Wallpaper", "Yogi wallpapers, your photos, dim", "wallpaper background photo dim dark"),
         listOf("gestures", "👆", "Gestures & notifications", "Swipes, double-tap lock, badges", "gesture swipe double tap lock badge notification dots accessibility"),
+        listOf("modes", "🔋", "Battery saver & text mode", "Saver home, terminal-style text home", "battery saver power save mode text terminal minimal console style home look"),
         listOf("hidden", "🙈", "Hidden space", "Hidden apps, screen lock (OxygenOS)", "hidden hide apps space secret oxygen"),
         listOf("backup", "💾", "Backup & restore", "Save your layout and settings to a file", "backup restore export import save file layout move phone"),
         listOf("about", "ℹ️", "About & reset", "Version, reset layout, icon cache", "about version reset layout cache credits")
@@ -75,6 +76,7 @@ class SettingsActivity : AppCompatActivity() {
             "gestures" -> gestures(col)
             "backup" -> backup(col)
             "hidden" -> hidden(col)
+            "modes" -> modes(col)
             "about" -> about(col)
             else -> main(col)
         }
@@ -583,6 +585,40 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         col.addView(hc)
+    }
+
+    private fun modes(col: LinearLayout) {
+        pageTitle(col, "modes")
+        val sv = card()
+        sv.addView(label("When Android's battery saver is on, the home screen turns into a black saver home: big clock, battery and time left, " +
+            "only the apps you choose. Other apps are stopped in the background and widgets pause.", 14f, C.SUB).lin(b = dp(4)))
+        sv.addView(choice("When battery saver is on", listOf("Saver home", "Normal home"), if (Saver.enabled) 0 else 1) {
+            Store.setBool("saver_home", it == 0)
+            changed()
+        })
+        sv.addView(link("✎", "Choose the saver home apps") { Saver.choose(this) { toast("Saved") } })
+        sv.addView(link("👀", "Try the saver home now") {
+            Store.setBool("saver_try", true)
+            toast("Go back to the home screen · tap “Normal home for now” to leave")
+        })
+        sv.addView(link("⚙", "Android's battery saver") {
+            try {
+                startActivity(Intent(if (android.os.Build.VERSION.SDK_INT >= 22) android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
+                else Intent.ACTION_POWER_USAGE_SUMMARY))
+            } catch (_: Exception) {
+                toast("Not available on this phone")
+            }
+        })
+        col.addView(sv)
+        col.addView(section("HOME STYLE"))
+        val tx = card()
+        tx.addView(label("Text mode is a minimal home that looks like a terminal: no icons, only text. Type an app's name and press Enter; " +
+            "type help for the commands, gui to come back.", 14f, C.SUB).lin(b = dp(4)))
+        tx.addView(choice("Home style", listOf("Normal", "Text (terminal)"), Store.int("home_style", 0)) {
+            Store.setInt("home_style", it)
+            changed()
+        })
+        col.addView(tx)
     }
 
     private fun about(col: LinearLayout) {
