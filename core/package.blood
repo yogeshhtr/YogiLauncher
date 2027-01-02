@@ -1,0 +1,7 @@
+/// Yogi Launcher's logic in Blood, built as libyogicore.so (android-arm64) and called from Kotlin through JNI.
+/// `ffi.symbols` lists the names the JVM may call, plus "@indirect" for the JNI function table (jni.blood).
+Package {
+    name: "yogicore"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["Java_com_yogi_launcher_Core_*", "@indirect"] }
+}

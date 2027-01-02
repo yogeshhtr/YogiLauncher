@@ -206,7 +206,9 @@ class ScreenTimeWidget(ctx: Context, private val rows: Int) : LinearLayout(ctx) 
 /** Typo-friendly matching for app search: "whtsap" finds WhatsApp, "yotube" finds YouTube. */
 object Fuzzy {
     /** true when q is close to the start of the name or of one of its words */
-    fun close(name: String, q: String): Boolean {
+    fun close(name: String, q: String): Boolean = Core.fuzzy(name, q)
+
+    fun closeKotlin(name: String, q: String): Boolean {
         if (q.length < 3) return false
         val words = listOf(name) + name.split(' ', '-', '.', '_').filter { it.length >= 3 }
         val max = if (q.length >= 7) 2 else 1

@@ -934,7 +934,10 @@ object Calc {
     private var s = ""
     private var i = 0
 
-    fun eval(input: String): Double? {
+    /** Blood on arm64 phones (Core), this Kotlin parser elsewhere. */
+    fun eval(input: String): Double? = Core.calc(input)
+
+    fun evalKotlin(input: String): Double? {
         val t = input.replace('×', '*').replace('÷', '/').replace(" ", "").replace(',', '.')
         if (t.isEmpty() || !t.any { it.isDigit() } || !t.any { it in "+-*/%^(" } ) return null
         if (!t.all { it.isDigit() || it in "+-*/%^()." }) return null

@@ -1,0 +1,82 @@
+namespace yogicore
+
+fn b(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+fn near(x: f64, y: f64) -> bool {
+    let d = x - y
+    d < 0.000001 && d > -0.000001
+}
+
+test "calc sums" {
+    assert near(calc(b("2+2").view_of()), 4.0)
+    assert near(calc(b("200*15%2").view_of()), 60.0)
+    assert near(calc(b("(3 + 4)^2").view_of()), 49.0)
+    assert near(calc(b("10/4").view_of()), 2.5)
+    assert near(calc(b("1,5*2").view_of()), 3.0)
+    assert near(calc(b("-3+5").view_of()), 2.0)
+    assert near(calc(b("2^3^2").view_of()), 512.0)
+}
+
+test "calc refuses non sums" {
+    assert std.f64.is_nan(calc(b("2024").view_of()))
+    assert std.f64.is_nan(calc(b("hello").view_of()))
+    assert std.f64.is_nan(calc(b("2+").view_of()))
+    assert std.f64.is_nan(calc(b("1/0").view_of()))
+    assert std.f64.is_nan(calc(b("(2+3").view_of()))
+    assert std.f64.is_nan(calc(b("").view_of()))
+}
+
+test "fuzzy typos" {
+    assert fuzzy(b("whatsapp").view_of(), b("whtsap").view_of())
+    assert fuzzy(b("youtube").view_of(), b("yotube").view_of())
+    assert fuzzy(b("google maps").view_of(), b("gogle").view_of())
+    assert !fuzzy(b("youtube").view_of(), b("zz").view_of())
+    assert !fuzzy(b("calculator").view_of(), b("whats").view_of())
+}
+
+test "fuzzy counts letters not bytes" {
+    // नेपाली: 6 letters, 18 bytes; one missing letter is one typo
+    assert fuzzy(b("नेपाली").view_of(), b("नपाली").view_of())
+}
+
+test "fit tiers" {
+    assert fit(b("whatsapp").view_of(), b("wh").view_of()) == 0
+    assert fit(b("google maps").view_of(), b("ma").view_of()) == 1
+    assert fit(b("youtube").view_of(), b("yotub").view_of()) == 2
+    assert fit(b("camera").view_of(), b("zz").view_of()) == 3
+}
+
+test "rank best first" {
+    let r = rank(b("google maps\nmail\ncamera\nmaps.me").view_of(), b("ma").view_of(), 10)
+    assert r.len() == 3
+    assert r[0] == 1
+    assert r[1] == 3
+    assert r[2] == 0
+}
+
+test "battery estimate" {
+    assert battery_left(80, 80, 1000, 2000) == -1
+    // 10% in 100 minutes: 60% lasts 600 minutes
+    assert battery_left(60, 70, 1, 1 + 100 * 60000) == 60 * 10 * 60000
+}
+
+test "span text" {
+    assert span(45 * 60000) == "45 min"
+    assert span((9 * 60 + 20) * 60000) == "9 h 20 min"
+    assert span((2 * 24 * 60 + 3 * 60) * 60000) == "2 d 3 h"
+}
+
+test "commands" {
+    assert command("help") == 1
+    assert command("  ls ") == 3
+    assert command("pin folder") == 6
+    assert command("cd ..") == 10
+    assert command("cd music") == 11
+    assert command("call mum") == 15
+    assert command("call") == 0
+    assert command("7") == 26
+    assert command("0") == 0
+    assert command("whatsapp") == 0
+}

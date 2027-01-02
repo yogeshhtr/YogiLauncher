@@ -80,10 +80,7 @@ object BatteryInfo {
         }
         val l0 = Store.int("be_l0", -1)
         val t0 = Store.str("be_t0", "0").toLongOrNull() ?: 0L
-        val dropped = l0 - s.level
-        val took = System.currentTimeMillis() - t0
-        if (l0 < 0 || dropped < 2 || took < 20 * 60_000L) return -1
-        return s.level * (took / dropped)
+        return Core.batteryLeft(s.level, l0, t0, System.currentTimeMillis())
     }
 
     /** Milliseconds until full while charging (Android 9+), or -1. */
@@ -96,17 +93,7 @@ object BatteryInfo {
         }
     }
 
-    fun span(ms: Long): String {
-        val m = ms / 60_000
-        val d = m / (60 * 24)
-        val h = (m / 60) % 24
-        val mm = m % 60
-        return when {
-            d > 0 -> "$d d $h h"
-            h > 0 -> "$h h $mm min"
-            else -> "$mm min"
-        }
-    }
+    fun span(ms: Long): String = Core.span(ms)
 
     /** "About 9 h 20 min left" / "Charging · full in 40 min" / "Working out how long it lasts…" */
     fun estimate(ctx: Context): String {
@@ -775,12 +762,8 @@ class TextHome(private val a: LauncherActivity) {
     }
 
     private fun find(q: String): List<AppInfo> {
-        val ql = q.lowercase(Locale.getDefault())
         val all = Apps.list.filter { it.key !in Prefs.hidden && it.profile != Profiles.PRIVATE }
-        val starts = all.filter { it.label.lowercase().startsWith(ql) }
-        val words = all.filter { it !in starts && it.label.lowercase().split(' ').any { w -> w.startsWith(ql) } }
-        val fuzzy = if (ql.length >= 3) all.filter { it !in starts && it !in words && Fuzzy.close(it.label.lowercase(), ql) } else emptyList()
-        return starts + words + fuzzy
+        return Core.rank(all.map { it.label }, q.trim(), 50).mapNotNull { all.getOrNull(it) }
     }
 
     /** As you type: matching apps, files, a sum, a unit, a timer… */
@@ -873,21 +856,23 @@ class TextHome(private val a: LauncherActivity) {
         val arg = cmd.substringAfter(' ', "").trim()
         val verb = c.substringBefore(' ')
         out.removeAllViews()
+        // the command word is read by the Blood core (Core.command); the actions stay here
+        val code = Core.command(c)
         when {
-            c == "help" || c == "?" -> for (h in listOf(
+            code == 1 -> for (h in listOf(
                 "<name>       open an app (or tap a line)", "1 … 9        open a favourite", "ls           every app (in a folder: its files)",
                 "pin          pin files to this screen", "pin folder   pin a folder", "unpin <a>    unpin a file or folder",
                 "cd <a|name>  go into a folder · cd .. · cd ~", "cat <file>   show a text file", "open <file>  open a file",
                 "news         newest notifications", "call <name>  call a contact", "torch        torch on / off",
                 "timer 5 min  alarm 6:30   2+2   5 km in mi", "battery  time  lock  library  settings", "search <x>   search the web",
                 "theme green|amber|kitty|white   size normal|large", "gui          back to the normal home", "clear")) say(h)
-            c == "clear" || c == "cls" -> reset()
-            c == "ls" || c == "dir" || c == "apps" -> if (path.isNotEmpty()) listDir() else
+            code == 2 -> reset()
+            code == 3 -> if (path.isNotEmpty()) listDir() else
                 for (app in Apps.list.filter { it.key !in Prefs.hidden && it.profile != Profiles.PRIVATE }) out.addView(appLine("  ", app))
-            c == "files" -> { val pins = TextFiles.all(); if (pins.isEmpty()) say("no pinned files · type pin", dim); for ((i, p) in pins.withIndex()) out.addView(pinLine(i, p)) }
-            c == "pin" || c == "pin file" || c == "pin files" -> a.pickFiles(false)
-            c == "pin folder" || c == "pin dir" -> a.pickFiles(true)
-            verb == "unpin" || verb == "rm" -> {
+            code == 4 -> { val pins = TextFiles.all(); if (pins.isEmpty()) say("no pinned files · type pin", dim); for ((i, p) in pins.withIndex()) out.addView(pinLine(i, p)) }
+            code == 5 -> a.pickFiles(false)
+            code == 6 -> a.pickFiles(true)
+            code == 7 -> {
                 val p = findPin(arg)
                 if (p == null) say("no pinned file '$arg'", hot) else {
                     TextFiles.remove(a, p)
@@ -895,10 +880,10 @@ class TextHome(private val a: LauncherActivity) {
                     say("unpinned " + p.name)
                 }
             }
-            c == "pwd" -> say(where())
-            c == "cd" || c == "cd ~" || c == "cd /" -> { path.clear(); refresh(); say("~", dim) }
-            c == "cd .." -> back()
-            verb == "cd" -> {
+            code == 8 -> say(where())
+            code == 9 -> { path.clear(); refresh(); say("~", dim) }
+            code == 10 -> back()
+            code == 11 -> {
                 val e = if (path.isNotEmpty()) findEntry(arg) else null
                 when {
                     e != null && e.dir -> { path.add(Triple(path.last().first, e.docId, e.name)); listDir(); refresh() }
@@ -908,7 +893,7 @@ class TextHome(private val a: LauncherActivity) {
                     }
                 }
             }
-            verb == "cat" || verb == "open" -> {
+            code == 12 || code == 13 -> {
                 val e = if (path.isNotEmpty()) findEntry(arg) else null
                 val p = if (e == null) findPin(arg) else null
                 val uri = e?.uri ?: p?.uri
@@ -922,12 +907,12 @@ class TextHome(private val a: LauncherActivity) {
                     }
                 }
             }
-            c == "news" || c == "notifications" -> {
+            code == 14 -> {
                 val notes = Badges.notes.entries.sortedByDescending { it.value.time }
                 if (notes.isEmpty()) say(if (Badges.allowed(a)) "no notifications" else "turn on notification badges in settings", dim)
                 for ((pkg, n) in notes.take(20)) say((Apps.forPackage(pkg)?.let { name(it) } ?: pkg) + ": " + n.title + " · " + n.text)
             }
-            verb == "call" && arg.isNotEmpty() -> {
+            code == 15 -> {
                 if (!Contacts.allowed(a)) { say("allow contacts first", hot); a.askContacts(); return }
                 val hit = Contacts.find(a, arg, 1).firstOrNull()
                 if (hit == null || hit.number.isEmpty()) say("no contact '$arg'", hot) else {
@@ -939,29 +924,29 @@ class TextHome(private val a: LauncherActivity) {
                     }
                 }
             }
-            c == "torch" || c == "flash" || c == "light" -> say(if (Torch.toggle(a)) "torch " + (if (Torch.on) "on" else "off") else "no torch", if (Torch.on) hot else fg)
-            c == "battery" || c == "batt" -> {
+            code == 16 -> say(if (Torch.toggle(a)) "torch " + (if (Torch.on) "on" else "off") else "no torch", if (Torch.on) hot else fg)
+            code == 17 -> {
                 val s = BatteryInfo.read(a)
                 say("battery " + (if (s.level >= 0) "${s.level}%" else "?") + (if (s.charging) " · charging" else "") +
                     (if (s.tempC > -50) " · " + String.format(Locale.US, "%.0f", s.tempC) + "°C" else ""))
                 say(BatteryInfo.estimate(a).lowercase(Locale.getDefault()))
                 BatteryInfo.sinceUnplugged(a).takeIf { it.isNotEmpty() }?.let { say(it.lowercase(Locale.getDefault()), dim) }
             }
-            c == "time" || c == "date" -> say(SimpleDateFormat("EEEE d MMMM yyyy · HH:mm", Locale.getDefault()).format(Date()))
-            c == "lock" -> a.lockNow()
-            c == "library" || c == "lib" -> a.openLibrary(false)
-            c == "settings" -> a.startActivity(Intent(a, SettingsActivity::class.java))
-            verb == "theme" -> {
+            code == 18 -> say(SimpleDateFormat("EEEE d MMMM yyyy · HH:mm", Locale.getDefault()).format(Date()))
+            code == 19 -> a.lockNow()
+            code == 20 -> a.openLibrary(false)
+            code == 21 -> a.startActivity(Intent(a, SettingsActivity::class.java))
+            code == 22 -> {
                 val t = listOf("green", "amber", "kitty", "white").indexOf(arg.lowercase(Locale.getDefault()))
                 if (t < 0) say("theme green | amber | kitty | white", hot) else { Store.setInt("text_theme", t); a.resetMode() }
             }
-            verb == "size" -> { Store.setInt("text_size", if (arg.startsWith("l")) 1 else 0); a.resetMode() }
-            c == "gui" || c == "exit" || c == "normal" -> {
+            code == 23 -> { Store.setInt("text_size", if (arg.startsWith("l")) 1 else 0); a.resetMode() }
+            code == 24 -> {
                 Store.setInt("home_style", 0)
                 a.updateMode()
                 a.toast("Back to the normal home · Settings → Battery saver & text mode")
             }
-            verb == "search" && arg.isNotEmpty() -> {
+            code == 25 -> {
                 try {
                     a.startActivity(Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, arg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     reset()
@@ -969,7 +954,7 @@ class TextHome(private val a: LauncherActivity) {
                     say("no app can search the web", hot)
                 }
             }
-            c.toIntOrNull() in 1..9 -> favourites().getOrNull(c.toInt() - 1)?.let { open(it) } ?: say("no app at $c", hot)
+            code == 26 -> favourites().getOrNull(c.toInt() - 1)?.let { open(it) } ?: say("no app at $c", hot)
             Calc.eval(c.removePrefix("calc ").trim()) != null -> say("= " + num(Calc.eval(c.removePrefix("calc ").trim()) ?: 0.0), hot)
             Units.convert(cmd) != null -> say(Units.convert(cmd) ?: "", hot)
             else -> {

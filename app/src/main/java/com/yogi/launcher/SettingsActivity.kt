@@ -657,6 +657,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun about(col: LinearLayout) {
         pageTitle(col, "about")
         val more = card()
+        more.addView(label("Core logic (search, sums, typos, battery, text mode): " + Core.engine, 13f, C.SUB).lin(b = dp(4)))
         more.addView(link("↺", "Reset home screen layout") {
             AlertDialog.Builder(this)
                 .setTitle("Reset the home screen?")

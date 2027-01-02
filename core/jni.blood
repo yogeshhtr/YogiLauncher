@@ -1,0 +1,142 @@
+/// JNI exports for com.yogi.launcher.Core (libyogicore.so, android-arm64).
+///
+/// JNI calls a native method as (JNIEnv* env, jobject thiz, ...args); both are opaque pointers (u64).
+/// A Kotlin ByteArray arrives as a jbyteArray handle, so its bytes are copied out through the JNI function
+/// table (GetArrayLength 171, GetByteArrayRegion 200). Text goes back with NewStringUTF (167), bytes with
+/// NewByteArray (176) + SetByteArrayRegion (208). Nothing here traps on bad input: it returns NaN, 0 or -1.
+namespace yogicore
+
+shareable extern service JniCall {
+    @indirect priv fn i32_2(fp: u64, env: u64, arr: u64) -> i32;
+    @indirect priv fn v_get_bytes(fp: u64, env: u64, arr: u64, start: i32, len: i32, @ptr mut out: [u8]);
+    @indirect priv fn u64_1_cstr(fp: u64, env: u64, @ptr s: [u8]) -> u64;
+    @indirect priv fn u64_1_i32(fp: u64, env: u64, a: i32) -> u64;
+    @indirect priv fn v_set_bytes(fp: u64, env: u64, arr: u64, start: i32, len: i32, @ptr data: [u8]);
+}
+
+const SLOT_NEW_STRING_UTF: u64 = 167
+const SLOT_GET_ARRAY_LENGTH: u64 = 171
+const SLOT_NEW_BYTE_ARRAY: u64 = 176
+const SLOT_GET_BYTE_ARRAY_REGION: u64 = 200
+const SLOT_SET_BYTE_ARRAY_REGION: u64 = 208
+
+/// Longest input accepted (an app list of a few thousand names fits easily).
+const MAX_INPUT: i32 = 1_048_576
+
+priv fn vtable_slot(env: u64, slot: u64) -> u64 needs { std.Unsafe } {
+    let table = std.ffi.Ptr.from_raw<u64>(env).read()
+    std.ffi.Ptr.from_raw<u64>(table).read_at(slot)
+}
+
+priv fn read_bytes(env: u64, arr: u64) -> Vec<u8> needs { std.Unsafe, JniCall } {
+    if arr == 0 {
+        return Vec.new<u8>()
+    }
+    let n = JniCall.i32_2(vtable_slot(env, SLOT_GET_ARRAY_LENGTH), env, arr)
+    let cap: i32 = MAX_INPUT
+    if n <= 0 || n > cap {
+        return Vec.new<u8>()
+    }
+    // `filled`, not `with_capacity`: the copy writes n bytes
+    let out: Vec<u8> = Vec.filled<u8>(n.to_u64(), 0)
+    JniCall.v_get_bytes(vtable_slot(env, SLOT_GET_BYTE_ARRAY_REGION), env, arr, 0, n, mut out)
+    out
+}
+
+priv fn new_string(env: u64, s: str) -> u64 needs { std.Unsafe, JniCall } {
+    let bytes = std.bytes.of_str(s)
+    bytes.push(0)
+    JniCall.u64_1_cstr(vtable_slot(env, SLOT_NEW_STRING_UTF), env, bytes)
+}
+
+priv fn new_byte_array(env: u64, data: [u8]) -> u64 needs { std.Unsafe, JniCall } {
+    let arr = JniCall.u64_1_i32(vtable_slot(env, SLOT_NEW_BYTE_ARRAY), env, data.len().to_i32())
+    if arr == 0 {
+        return 0
+    }
+    if data.len() > 0 {
+        JniCall.v_set_bytes(vtable_slot(env, SLOT_SET_BYTE_ARRAY_REGION), env, arr, 0, data.len().to_i32(), data)
+    }
+    arr
+}
+
+/// Kotlin: external fun calc(expr: ByteArray): Double  (NaN = not a sum)
+@export("Java_com_yogi_launcher_Core_calc")
+pub fn jni_calc(env: u64, thiz: u64, expr_arr: u64) -> f64 {
+    let _ = thiz
+    provide { std.Unsafe } {
+        provide { JniCall } {
+            calc(read_bytes(env, expr_arr).view_of())
+        }
+    }
+}
+
+/// Kotlin: external fun fuzzy(name: ByteArray, query: ByteArray): Boolean
+@export("Java_com_yogi_launcher_Core_fuzzy")
+pub fn jni_fuzzy(env: u64, thiz: u64, name_arr: u64, q_arr: u64) -> u8 {
+    let _ = thiz
+    provide { std.Unsafe } {
+        provide { JniCall } {
+            if fuzzy(read_bytes(env, name_arr).view_of(), read_bytes(env, q_arr).view_of()) { 1 } else { 0 }
+        }
+    }
+}
+
+/// Kotlin: external fun rank(names: ByteArray, query: ByteArray, max: Int): ByteArray?
+/// names are '\n'-separated; the answer is the matching indexes, best first, 2 bytes each (little endian).
+@export("Java_com_yogi_launcher_Core_rank")
+pub fn jni_rank(env: u64, thiz: u64, names_arr: u64, q_arr: u64, max: i32) -> u64 {
+    let _ = thiz
+    provide { std.Unsafe } {
+        provide { JniCall } {
+            let m: u64 = if max <= 0 { 0 } else { max.to_u64() }
+            let r = rank(read_bytes(env, names_arr).view_of(), read_bytes(env, q_arr).view_of(), m)
+            let out: Vec<u8> = []
+            for i in r.view_of() {
+                let x: u64 = if i > 65535 { 65535 } else { i }
+                out.push((x % 256).to_u8())
+                out.push((x / 256).to_u8())
+            }
+            new_byte_array(env, out.view_of())
+        }
+    }
+}
+
+/// Kotlin: external fun batteryLeft(level: Long, l0: Long, t0: Long, now: Long): Long
+@export("Java_com_yogi_launcher_Core_batteryLeft")
+pub fn jni_battery_left(env: u64, thiz: u64, level: i64, l0: i64, t0: i64, now: i64) -> i64 {
+    let _ = env
+    let _ = thiz
+    battery_left(level, l0, t0, now)
+}
+
+/// Kotlin: external fun span(ms: Long): String
+@export("Java_com_yogi_launcher_Core_span")
+pub fn jni_span(env: u64, thiz: u64, ms: i64) -> u64 {
+    let _ = thiz
+    provide { std.Unsafe } {
+        provide { JniCall } {
+            new_string(env, span(ms))
+        }
+    }
+}
+
+/// Kotlin: external fun command(line: ByteArray): Int
+@export("Java_com_yogi_launcher_Core_command")
+pub fn jni_command(env: u64, thiz: u64, line_arr: u64) -> i32 {
+    let _ = thiz
+    provide { std.Unsafe } {
+        provide { JniCall } {
+            let t = std.text.from_utf8_slice(read_bytes(env, line_arr).view_of()) ?? ""
+            command(t)
+        }
+    }
+}
+
+/// Kotlin: external fun version(): Int  (checked when the library loads)
+@export("Java_com_yogi_launcher_Core_version")
+pub fn jni_version(env: u64, thiz: u64) -> i32 {
+    let _ = env
+    let _ = thiz
+    1
+}

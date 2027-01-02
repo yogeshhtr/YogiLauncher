@@ -2,11 +2,14 @@ name: Build Yogi Launcher APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, blood ]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+env:
+  BLOOD_VERSION: "0.0.26"
 
 jobs:
   build:
@@ -19,6 +22,53 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+
+      # ---- Blood core (core/*.blood → libyogicore.so for arm64 phones)
+      - name: Cache Blood
+        if: hashFiles('core/package.blood') != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.blood
+          key: blood-${{ env.BLOOD_VERSION }}-${{ runner.os }}
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        if: hashFiles('core/package.blood') != ''
+        run: |
+          if [ ! -x "$HOME/.blood/bin/blood" ]; then
+            curl -fsSL -o /tmp/install.sh "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh"
+            sh /tmp/install.sh --version "$BLOOD_VERSION"
+          fi
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Test the Blood core
+        if: hashFiles('core/package.blood') != ''
+        working-directory: core
+        run: |
+          blood check
+          blood test --engine vm
+          blood test || echo "::warning::native blood test failed (vm tests passed)"
+
+      - name: Build libyogicore.so (android-arm64)
+        if: hashFiles('core/package.blood') != ''
+        working-directory: core
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          echo "NDK: $ANDROID_NDK_HOME"
+          blood build yogicore --emit cdylib --target android-arm64 -o libyogicore.so
+          file libyogicore.so
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only libyogicore.so | grep Java_com_yogi_launcher_Core_
+          mkdir -p ../app/src/main/jniLibs/arm64-v8a
+          cp libyogicore.so ../app/src/main/jniLibs/arm64-v8a/
+          # other phones get an empty stand-in, so the APK still installs there (they use the Kotlin logic)
+          B="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "" > /tmp/empty.c
+          for t in "armeabi-v7a armv7a-linux-androideabi21" "x86 i686-linux-android21" "x86_64 x86_64-linux-android21"; do
+            set -- $t
+            mkdir -p ../app/src/main/jniLibs/$1
+            "$B/$2-clang" -shared -o ../app/src/main/jniLibs/$1/libyogicore.so /tmp/empty.c
+          done
+          ls -l ../app/src/main/jniLibs/*/
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
@@ -34,6 +84,7 @@ jobs:
       - name: Name the APK
         run: |
           cp app/build/outputs/apk/release/app-release.apk YogiLauncher.apk
+          unzip -l YogiLauncher.apk | grep "lib/" || true
 
       - name: Upload APK (artifact)
         uses: actions/upload-artifact@v6
@@ -44,6 +95,7 @@ jobs:
           retention-days: 30
 
       - name: Publish release
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ github.run_number }}
@@ -51,3 +103,15 @@ jobs:
           files: |
             YogiLauncher.apk
           make_latest: true
+
+      # the Blood branch: a test build, not marked latest (main keeps the normal releases)
+      - name: Publish Blood test build
+        if: github.ref == 'refs/heads/blood'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ github.run_number }}-blood
+          name: Yogi Launcher v${{ github.run_number }} (Blood test build)
+          prerelease: true
+          make_latest: false
+          files: |
+            YogiLauncher.apk

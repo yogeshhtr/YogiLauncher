@@ -1,0 +1,411 @@
+/// Yogi Launcher's core logic, written in Blood.
+///
+/// Pure functions only (no Android here): the calculator in search, typo-friendly app matching,
+/// ranking apps for a typed name, the battery time-left estimate, "9 h 20 min" text and the
+/// text-mode command names. `jni.blood` exports them to Kotlin (com.yogi.launcher.Core).
+namespace yogicore
+
+// ===================================================================== calculator
+
+const C_PLUS: u8 = 43
+const C_MINUS: u8 = 45
+const C_STAR: u8 = 42
+const C_SLASH: u8 = 47
+const C_PERCENT: u8 = 37
+const C_CARET: u8 = 94
+const C_OPEN: u8 = 40
+const C_CLOSE: u8 = 41
+const C_DOT: u8 = 46
+const C_ZERO: u8 = 48
+const C_NINE: u8 = 57
+const C_SPACE: u8 = 32
+const C_COMMA: u8 = 44
+
+fn is_digit(c: u8) -> bool {
+    c >= C_ZERO && c <= C_NINE
+}
+
+fn is_op(c: u8) -> bool {
+    c == C_PLUS || c == C_MINUS || c == C_STAR || c == C_SLASH || c == C_PERCENT || c == C_CARET || c == C_OPEN
+}
+
+/// A value and where parsing stopped; ok = false on a syntax error.
+@derive(Copy)
+struct Step {
+    v: f64
+    at: u64
+    ok: bool
+}
+
+fn bad() -> Step {
+    Step { v: 0.0, at: 0, ok: false }
+}
+
+fn peek(s: [u8], i: u64) -> u8 {
+    if i < s.len() { s[i] } else { 0 }
+}
+
+fn expr(s: [u8], i: u64) -> Step {
+    let l = term(s, i)
+    if !l.ok {
+        return bad()
+    }
+    let v = l.v
+    let at = l.at
+    while peek(s, at) == C_PLUS || peek(s, at) == C_MINUS {
+        let op = s[at]
+        let r = term(s, at + 1)
+        if !r.ok {
+            return bad()
+        }
+        v = if op == C_PLUS { v + r.v } else { v - r.v }
+        at = r.at
+    }
+    Step { v: v, at: at, ok: true }
+}
+
+fn term(s: [u8], i: u64) -> Step {
+    let l = factor(s, i)
+    if !l.ok {
+        return bad()
+    }
+    let v = l.v
+    let at = l.at
+    while peek(s, at) == C_STAR || peek(s, at) == C_SLASH || peek(s, at) == C_PERCENT {
+        let op = s[at]
+        let r = factor(s, at + 1)
+        if !r.ok {
+            return bad()
+        }
+        // a % b = a × b / 100 (as the Kotlin search has it)
+        v = if op == C_STAR { v * r.v } else if op == C_SLASH { v / r.v } else { v * r.v / 100.0 }
+        at = r.at
+    }
+    Step { v: v, at: at, ok: true }
+}
+
+fn factor(s: [u8], i: u64) -> Step {
+    let b = unary(s, i)
+    if !b.ok {
+        return bad()
+    }
+    if peek(s, b.at) == C_CARET {
+        let e = factor(s, b.at + 1)
+        if !e.ok {
+            return bad()
+        }
+        return Step { v: std.f64.pow(b.v, e.v), at: e.at, ok: true }
+    }
+    b
+}
+
+fn unary(s: [u8], i: u64) -> Step {
+    if peek(s, i) == C_MINUS {
+        let r = unary(s, i + 1)
+        if !r.ok {
+            return bad()
+        }
+        return Step { v: 0.0 - r.v, at: r.at, ok: true }
+    }
+    if peek(s, i) == C_PLUS {
+        return unary(s, i + 1)
+    }
+    primary(s, i)
+}
+
+fn primary(s: [u8], i: u64) -> Step {
+    if peek(s, i) == C_OPEN {
+        let r = expr(s, i + 1)
+        if !r.ok || peek(s, r.at) != C_CLOSE {
+            return bad()
+        }
+        return Step { v: r.v, at: r.at + 1, ok: true }
+    }
+    // a number: digits with at most one dot
+    let v: f64 = 0.0
+    let at = i
+    let digits: u64 = 0
+    let dots: u64 = 0
+    let scale: f64 = 1.0
+    while is_digit(peek(s, at)) || peek(s, at) == C_DOT {
+        let c = s[at]
+        if c == C_DOT {
+            dots += 1
+        } else {
+            let d = (c - C_ZERO).to_f64()
+            if dots == 0 {
+                v = v * 10.0 + d
+            } else {
+                scale = scale / 10.0
+                v = v + d * scale
+            }
+            digits += 1
+        }
+        at += 1
+    }
+    if digits == 0 || dots > 1 {
+        return bad()
+    }
+    Step { v: v, at: at, ok: true }
+}
+
+/// "2+2" → 4, "10/4" → 2.5, "(3+4)^2" → 49. NaN when it is not a sum (so "2024" or "hello" stay searches).
+pub fn calc(input: [u8]) -> f64 {
+    // drop spaces, a decimal comma becomes a dot
+    let t: Vec<u8> = []
+    for c in input {
+        if c == C_SPACE {
+            continue
+        }
+        t.push(if c == C_COMMA { C_DOT } else { c })
+    }
+    if t.is_empty() {
+        return std.f64.NAN
+    }
+    let has_digit = false
+    let has_op = false
+    for c in t.view_of() {
+        if is_digit(c) {
+            has_digit = true
+        } else if is_op(c) {
+            has_op = true
+        } else if c != C_DOT && c != C_CLOSE {
+            return std.f64.NAN
+        }
+    }
+    if !has_digit || !has_op {
+        return std.f64.NAN
+    }
+    let r = expr(t.view_of(), 0)
+    if !r.ok || r.at != t.len() || std.f64.is_nan(r.v) || std.f64.is_infinite(r.v) {
+        return std.f64.NAN
+    }
+    r.v
+}
+
+// ===================================================================== typo-friendly matching
+
+/// Letters of a UTF-8 text (so Nepali names compare letter by letter, not byte by byte).
+fn letters(s: [u8]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let t = std.text.from_utf8_slice(s) ?? ""
+    for c in t.chars() {
+        let u: u32 = c
+        out.push(u)
+    }
+    out
+}
+
+/// Edit distance of a[0..alen] and b, stopping early above max.
+fn dist(a: [u32], alen: u64, b: [u32], max: u64) -> u64 {
+    let bl = b.len()
+    if (if alen > bl { alen - bl } else { bl - alen }) > max {
+        return max + 1
+    }
+    let prev: Vec<u64> = Vec.filled(bl + 1, 0)
+    let cur: Vec<u64> = Vec.filled(bl + 1, 0)
+    for j in 0..(bl + 1) {
+        prev[j] = j
+    }
+    for i in 1..(alen + 1) {
+        cur[0] = i
+        let best = i
+        for j in 1..(bl + 1) {
+            let cost: u64 = if a[i - 1] == b[j - 1] { 0 } else { 1 }
+            let x = std.num.min(std.num.min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost)
+            cur[j] = x
+            if x < best {
+                best = x
+            }
+        }
+        if best > max {
+            return max + 1
+        }
+        for j in 0..(bl + 1) {
+            prev[j] = cur[j]
+        }
+    }
+    prev[bl]
+}
+
+const SEP_SPACE: u32 = 32
+const SEP_DASH: u32 = 45
+const SEP_DOT: u32 = 46
+const SEP_UNDER: u32 = 95
+
+fn is_sep(c: u32) -> bool {
+    c == SEP_SPACE || c == SEP_DASH || c == SEP_DOT || c == SEP_UNDER
+}
+
+/// true when one start of w (as long as q, one letter more or less) is within max typos of q.
+fn close_word(w: [u32], q: [u32], max: u64) -> bool {
+    let ql = q.len()
+    let lo = if ql > 1 { ql - 1 } else { 1 }
+    for len in lo..(ql + 2) {
+        if len < 2 || len > w.len() {
+            continue
+        }
+        if dist(w, len, q, max) <= max {
+            return true
+        }
+    }
+    false
+}
+
+/// "whtsap" finds WhatsApp, "yotube" finds YouTube. Both already lower case.
+pub fn fuzzy(name: [u8], query: [u8]) -> bool {
+    let q = letters(query)
+    if q.len() < 3 {
+        return false
+    }
+    let n = letters(name)
+    let max: u64 = if q.len() >= 7 { 2 } else { 1 }
+    if close_word(n.view_of(), q.view_of(), max) {
+        return true
+    }
+    // each word of the name (3 letters or more)
+    let w: Vec<u32> = []
+    for k in 0..(n.len() + 1) {
+        let end = k == n.len() || is_sep(n[k])
+        if !end {
+            w.push(n[k])
+            continue
+        }
+        if w.len() >= 3 && close_word(w.view_of(), q.view_of(), max) {
+            return true
+        }
+        w.clear()
+    }
+    false
+}
+
+// ===================================================================== ranking apps for a typed name
+
+fn starts_at(s: [u8], at: u64, q: [u8]) -> bool {
+    if at + q.len() > s.len() {
+        return false
+    }
+    for k in 0..q.len() {
+        if s[at + k] != q[k] {
+            return false
+        }
+    }
+    true
+}
+
+/// How well a (lower case) name fits the query: 0 starts with it, 1 a word starts with it, 2 close (typos), 3 no.
+pub fn fit(name: [u8], q: [u8]) -> u8 {
+    if q.is_empty() {
+        return 3
+    }
+    if starts_at(name, 0, q) {
+        return 0
+    }
+    for k in 1..name.len() {
+        if name[k - 1] == C_SPACE && starts_at(name, k, q) {
+            return 1
+        }
+    }
+    if fuzzy(name, q) { 2 } else { 3 }
+}
+
+/// Names separated by '\n' → the indexes of the matching ones, best first (stable within a tier).
+pub fn rank(names: [u8], q: [u8], max: u64) -> Vec<u64> {
+    let tiers: Vec<u8> = []
+    let start: u64 = 0
+    for k in 0..(names.len() + 1) {
+        if k == names.len() || names[k] == 10 {
+            let one: Vec<u8> = []
+            for j in start..k {
+                one.push(names[j])
+            }
+            tiers.push(fit(one.view_of(), q))
+            start = k + 1
+        }
+    }
+    let out: Vec<u64> = []
+    for tier in 0..3 {
+        let t: u8 = tier.to_u8()
+        for i in 0..tiers.len() {
+            if tiers[i] == t && out.len() < max {
+                out.push(i)
+            }
+        }
+    }
+    out
+}
+
+// ===================================================================== battery
+
+/// Time left in ms from the drain since unplugging: level now, level and time when unplugged.
+/// -1 when it can't be known yet (less than a 2% drop or less than 20 minutes).
+pub fn battery_left(level: i64, l0: i64, t0: i64, now: i64) -> i64 {
+    if level < 0 || l0 < 0 || t0 <= 0 {
+        return -1
+    }
+    let dropped = l0 - level
+    let took = now - t0
+    if dropped < 2 || took < 20 * 60000 {
+        return -1
+    }
+    level * (took / dropped)
+}
+
+/// "2 d 3 h", "9 h 20 min", "45 min".
+pub fn span(ms: i64) -> str {
+    let m = if ms > 0 { ms / 60000 } else { 0 }
+    let d = m / (60 * 24)
+    let h = (m / 60) % 24
+    let mm = m % 60
+    if d > 0 {
+        return "$d d $h h"
+    }
+    if h > 0 {
+        return "$h h $mm min"
+    }
+    "$mm min"
+}
+
+// ===================================================================== text mode commands
+
+/// The command word of what you typed in text mode (lower case), as a number Kotlin acts on. 0 = not a command.
+pub fn command(line: str) -> i32 {
+    let c = line.trim()
+    let verb = c.split(" ").get_cloned(0) ?? ""
+    let has_arg = c.len() > verb.len()
+    match c {
+        "help" | "?" => return 1
+        "clear" | "cls" => return 2
+        "ls" | "dir" | "apps" => return 3
+        "files" => return 4
+        "pin" | "pin file" | "pin files" => return 5
+        "pin folder" | "pin dir" => return 6
+        "pwd" => return 8
+        "cd" | "cd ~" | "cd /" => return 9
+        "cd .." => return 10
+        "news" | "notifications" => return 14
+        "torch" | "flash" | "light" => return 16
+        "battery" | "batt" => return 17
+        "time" | "date" => return 18
+        "lock" => return 19
+        "library" | "lib" => return 20
+        "settings" => return 21
+        "gui" | "exit" | "normal" => return 24
+        _ => {}
+    }
+    match verb {
+        "unpin" | "rm" => return 7
+        "cd" => return 11
+        "cat" => return 12
+        "open" => return 13
+        "call" => return if has_arg { 15 } else { 0 }
+        "theme" => return 22
+        "size" => return 23
+        "search" => return if has_arg { 25 } else { 0 }
+        _ => {}
+    }
+    if c.len() == 1 && is_digit(c.byte(0)) && c.byte(0) != C_ZERO {
+        return 26
+    }
+    0
+}

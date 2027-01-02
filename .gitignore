@@ -6,3 +6,6 @@ local.properties
 /captures
 .DS_Store
 gradlew*
+# built by CI from core/*.blood
+app/src/main/jniLibs/
+core/*.so
