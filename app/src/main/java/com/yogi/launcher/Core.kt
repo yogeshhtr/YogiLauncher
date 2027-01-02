@@ -34,7 +34,7 @@ object Core {
     @JvmName("fuzzy") private external fun nFuzzy(name: ByteArray, query: ByteArray): Boolean
     @JvmName("rank") private external fun nRank(names: ByteArray, query: ByteArray, max: Int): ByteArray?
     @JvmName("batteryLeft") private external fun nBatteryLeft(level: Long, l0: Long, t0: Long, now: Long): Long
-    @JvmName("span") private external fun nSpan(ms: Long): String?
+    @JvmName("spanNative") private external fun nSpan(ms: Long): String?
     @JvmName("command") private external fun nCommand(line: ByteArray): Int
 
     private inline fun <T> safe(blood: () -> T, kotlin: () -> T): T =

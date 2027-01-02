@@ -110,8 +110,8 @@ pub fn jni_battery_left(env: u64, thiz: u64, level: i64, l0: i64, t0: i64, now: 
     battery_left(level, l0, t0, now)
 }
 
-/// Kotlin: external fun span(ms: Long): String
-@export("Java_com_yogi_launcher_Core_span")
+/// Kotlin: external fun spanNative(ms: Long): String
+@export("Java_com_yogi_launcher_Core_spanNative")
 pub fn jni_span(env: u64, thiz: u64, ms: i64) -> u64 {
     let _ = thiz
     provide { std.Unsafe } {
