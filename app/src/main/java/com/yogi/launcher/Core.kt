@@ -3,7 +3,7 @@ package com.yogi.launcher
 import android.os.Build
 
 /**
- * Yogi Launcher's core logic. On 64-bit ARM phones with Android 9+ it runs in Blood (core/*.blood, built into
+ * Yogi Launcher's core logic. On 64-bit ARM phones with Android 9+ it runs in Blood (the core folder, built into
  * libyogicore.so); on every other phone, or if the library fails its self-test, the same logic runs in Kotlin.
  * Both give the same answers (core/core_tests.blood and the checks below hold for both).
  */
