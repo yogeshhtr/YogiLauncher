@@ -5,7 +5,7 @@
 A clean, fast home screen for Android. It is iPhone-simple, has HyperOS-style folders, and adds advanced extras.
 It's small (only AndroidX libraries, no tracking, no ads) and works fully offline.
 
-## Blood test build (branch `blood`)
+## New in v26: Blood core
 Part of Yogi Launcher now runs in [Blood](https://github.com/anomalyco/blood), the new systems language from Anomaly (pre-alpha).
 * **In Blood** (`core/core.blood`, tested in `core/core_tests.blood`, exported to Kotlin in `core/jni.blood`):
   * the calculator in search (`2+2`, `(3+4)^2`)
@@ -15,7 +15,7 @@ Part of Yogi Launcher now runs in [Blood](https://github.com/anomalyco/blood), t
   * reading the text-mode commands (`ls`, `cd`, `pin`, `call`…)
 * **Still Kotlin**: everything that talks to Android (the home screen, widgets, icons, notifications, the force stop helper, settings). Blood has no way yet to call these Android APIs, so most of the app is still Kotlin.
 * Blood builds only for **64-bit ARM phones with Android 9+** (`libyogicore.so`). On other phones, or if the library fails its self-test when it loads, the same logic runs in Kotlin, with the same answers. Settings → About shows which one is running.
-* CI installs Blood 0.0.26 (see `.github/workflows/build.yml`), runs the Blood tests, builds the `.so` with the runner's NDK and puts it in the APK. The `blood` branch publishes **pre-releases** named *… (Blood test build)*; the normal releases from `main` stay the latest.
+* CI installs Blood 0.0.26 (see `.github/workflows/build.yml`), runs the Blood tests, builds the `.so` with the runner's NDK and puts it in the APK. Pushes to `main` publish the normal releases; the `blood` branch, if used again, publishes pre-releases named *… (Blood test build)*.
 
 ## New in v21
 * **Battery saver home now really saves power** (everything goes back when battery saver ends, even after a restart):
