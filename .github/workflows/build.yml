@@ -79,7 +79,14 @@ jobs:
         run: gradle wrapper
 
       - name: Build APK
-        run: ./gradlew assembleRelease --stacktrace
+        shell: bash
+        run: |
+          set +e
+          ./gradlew assembleRelease --stacktrace 2>&1 | tee gradle.log
+          st=${PIPESTATUS[0]}
+          # show compile errors on the run page (the log itself needs a GitHub sign-in)
+          grep -E "^e: |error:|What went wrong|Lint found" -A4 gradle.log | head -40 | while IFS= read -r l; do echo "::error::$l"; done
+          exit $st
 
       - name: Name the APK
         run: |
